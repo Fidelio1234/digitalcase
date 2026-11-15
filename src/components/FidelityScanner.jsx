@@ -30,7 +30,7 @@ export default function FidelityScanner({ onScan, onClose }) {
           value={inputUsb}
           onChange={e => setInputUsb(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Sparare il QR con il lettore..."
+          placeholder="Sparare il QR con il lettore..." data-no-tastiera
           autoFocus
           style={{
             width: '100%', boxSizing: 'border-box', background: 'var(--dc-bg)', border: '1px solid var(--dc-verde)',

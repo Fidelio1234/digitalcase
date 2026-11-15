@@ -1358,7 +1358,7 @@ export default function CassaPage() {
                 <span style={{fontSize:'1rem'}}>📷</span>
                 <input
                   type="text"
-                  placeholder="Scansiona codice a barre..."
+                  placeholder="Scansiona codice a barre..." data-no-tastiera
                   value={barcodeVal}
                   onChange={e => setBarcodeVal(e.target.value)}
                   onKeyDown={e => {
