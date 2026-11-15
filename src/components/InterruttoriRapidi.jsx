@@ -30,7 +30,7 @@ const base = {
   padding: '8px 12px', cursor: 'pointer',
   background: 'var(--dc-surface2)', borderRadius: 10,
   border: '1px solid var(--dc-border)',
-  color: 'var(--dc-muted)',
+  color: 'var(--dc-text)',
   fontSize: '0.78rem', fontWeight: 700,
   fontFamily: "'DM Mono',monospace",
   display: 'flex', alignItems: 'center', gap: 7,

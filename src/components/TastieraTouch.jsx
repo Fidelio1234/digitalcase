@@ -91,6 +91,9 @@ export default function TastieraTouch() {
   const [modo, setModo] = useState('testo')       // 'testo' | 'numerico'
   const [pagina, setPagina] = useState('lettere') // 'lettere' | 'simboli'
   const [maiusc, setMaiusc] = useState(true)
+  // La maiuscola di inizio campo si spegne da sola dopo la prima lettera.
+  // Quella premuta dall'operatore resta accesa finche' non la ripreme.
+  const [maiuscAuto, setMaiuscAuto] = useState(true)
   const [attiva, setAttiva] = useState(false)
   const campoRef = useRef(null)
   const adattatoRef = useRef(null)
@@ -154,10 +157,15 @@ export default function TastieraTouch() {
   }, [ripristina])
 
   const apri = useCallback((el, tipo) => {
+    // Gia' aperta su questo campo: non rifare niente. Altrimenti ogni
+    // ritorno del fuoco mentre si scrive rimetterebbe maiuscolo e lettere,
+    // e le maiuscole comparirebbero in mezzo alle parole.
+    if (apertaRef.current && campoRef.current === el) return
     campoRef.current = el
     setModo(tipo)
     setPagina('lettere')
     setMaiusc(true)
+    setMaiuscAuto(true)
     setAperta(true)
     setTimeout(() => adatta(el), 60)
   }, [adatta])
@@ -205,7 +213,7 @@ export default function TastieraTouch() {
     let p = v.length, f = v.length
     try { p = el.selectionStart ?? v.length; f = el.selectionEnd ?? p } catch {}
     scriviNelCampo(el, v.slice(0, p) + car + v.slice(f), p + car.length)
-    if (maiusc && modo === 'testo') setMaiusc(false)
+    if (maiusc && maiuscAuto && modo === 'testo') { setMaiusc(false); setMaiuscAuto(false) }
   }
 
   function cancella() {
@@ -301,7 +309,7 @@ export default function TastieraTouch() {
               <div style={riga}>{SIMBOLI[0].map(c => <Tasto key={c} car={c} />)}</div>
               {LETTERE.map((r, i) => (
                 <div key={i} style={riga}>
-                  {i === 2 && <Tasto etichetta={maiusc ? '⇪' : '⇧'} largo={1.6} speciale azione={() => setMaiusc(m => !m)} />}
+                  {i === 2 && <Tasto etichetta={maiusc ? '⇪' : '⇧'} largo={1.6} speciale azione={() => { setMaiusc(m => !m); setMaiuscAuto(false) }} />}
                   {r.map(c => <Tasto key={c} car={maiusc ? c.toUpperCase() : c} />)}
                   {i === 2 && <Tasto etichetta="⌫" largo={1.6} speciale azione={cancella} />}
                 </div>
