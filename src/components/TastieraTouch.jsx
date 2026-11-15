@@ -2,17 +2,19 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 
 /*
   Tastiera a schermo di DigitalCase.
-  Si apre da sola quando si tocca un campo di testo o un campo numerico,
-  e serve sulle casse touch dove Windows non apre la sua.
+  Serve sulle casse touch, dove Windows non apre la sua toccando i campi.
 
   - Si accende per dispositivo: Configurazione > Tastiera a schermo (localStorage 'dc_tastiera').
-  - Non intercetta la tastiera fisica: si puo' continuare a scrivere normalmente.
-  - Non si apre sui campi con l'attributo data-no-tastiera, ne' su date, colori, file e caselle.
-  - Si chiude con la X, con Esc, o toccando fuori dai campi.
-
-  Nota tecnica: i tasti agiscono su pointerdown con preventDefault.
-  Serve a non far perdere il fuoco al campo mentre si preme; usare onClick
-  insieme a preventDefault non funzionerebbe sugli schermi touch.
+  - Si apre SOLO toccando un campo: se il fuoco arriva dal codice (modal con
+    autoFocus) resta chiusa, altrimenti coprirebbe la finestra appena aperta.
+  - Quando si apre, il modal viene accorciato allo spazio libero sopra la
+    tastiera e reso scorrevole: cosi' si raggiungono anche i campi in basso.
+  - Invio passa al campo successivo senza chiudere la tastiera.
+  - Toccando dentro il modal non si chiude (si puo' scorrere); si chiude
+    toccando fuori, con la X o con Esc.
+  - Non si apre sui campi con data-no-tastiera (lettori QR e codice a barre),
+    ne' su date, colori, file e caselle.
+  - Non intercetta la tastiera fisica.
 */
 
 const CHIAVE = 'dc_tastiera'
@@ -64,25 +66,23 @@ function tipoCampo(el) {
   return 'testo'
 }
 
-// I modal sono position:fixed, quindi scorrere la pagina non basta:
-// per non coprire il campo si alza il contenitore fisso che lo ospita.
-function contenitoreFisso(el) {
+// Trova la finestra che contiene il campo: lo sfondo a tutto schermo del
+// modal e, dentro di esso, il riquadro vero.
+function trovaFinestra(el) {
   let n = el.parentElement
   while (n && n !== document.body) {
     if (getComputedStyle(n).position === 'fixed') {
       const r = n.getBoundingClientRect()
-      // Se e' lo sfondo a tutto schermo del modal non posso alzarlo:
-      // prendo il riquadro interno che contiene il campo.
       if (r.top <= 4 && r.height >= window.innerHeight - 4) {
-        let figlio = el
-        while (figlio.parentElement && figlio.parentElement !== n) figlio = figlio.parentElement
-        return figlio === el ? n : figlio
+        let riquadro = el
+        while (riquadro.parentElement && riquadro.parentElement !== n) riquadro = riquadro.parentElement
+        return { sfondo: n, riquadro: riquadro === el ? n : riquadro }
       }
-      return n
+      return { sfondo: null, riquadro: n }
     }
     n = n.parentElement
   }
-  return null
+  return { sfondo: null, riquadro: null }
 }
 
 export default function TastieraTouch() {
@@ -92,7 +92,7 @@ export default function TastieraTouch() {
   const [maiusc, setMaiusc] = useState(true)
   const [attiva, setAttiva] = useState(false)
   const campoRef = useRef(null)
-  const alzatoRef = useRef(null)
+  const adattatoRef = useRef(null)
   const altezzaRef = useRef(0)
   const apertaRef = useRef(false)
   apertaRef.current = aperta
@@ -104,79 +104,87 @@ export default function TastieraTouch() {
     return () => window.removeEventListener('dc-tastiera-cambiata', f)
   }, [])
 
-  const abbassa = useCallback(() => {
-    const n = alzatoRef.current
-    if (n) {
-      n.style.transform = n.dataset.dcTrasfPrec || ''
-      delete n.dataset.dcTrasfPrec
-      alzatoRef.current = null
+  // Rimette la finestra come l'abbiamo trovata.
+  const ripristina = useCallback(() => {
+    const a = adattatoRef.current
+    if (!a) return
+    if (a.riquadro) {
+      a.riquadro.style.maxHeight = a.maxH
+      a.riquadro.style.overflowY = a.ov
     }
+    if (a.sfondo) {
+      a.sfondo.style.alignItems = a.align
+      a.sfondo.style.paddingTop = a.pad
+    }
+    if (a.body) document.body.style.paddingBottom = a.bodyPad
+    adattatoRef.current = null
   }, [])
 
   const chiudi = useCallback(() => {
-    abbassa()
+    ripristina()
     setAperta(false)
     campoRef.current = null
-  }, [abbassa])
+  }, [ripristina])
 
-  const sistemaVista = useCallback((el) => {
+  // Accorcia la finestra allo spazio sopra la tastiera e la rende scorrevole.
+  const adatta = useCallback((el) => {
     if (!el) return
+    ripristina()
     const h = altezzaRef.current || 300
-    const limite = window.innerHeight - h - 12
-    const r = el.getBoundingClientRect()
-    if (r.bottom <= limite) return
-    const fisso = contenitoreFisso(el)
-    if (fisso) {
-      if (alzatoRef.current && alzatoRef.current !== fisso) abbassa()
-      if (!alzatoRef.current) {
-        alzatoRef.current = fisso
-        fisso.dataset.dcTrasfPrec = fisso.style.transform || ''
+    const spazio = Math.max(220, window.innerHeight - h - 16)
+    const { sfondo, riquadro } = trovaFinestra(el)
+    if (riquadro) {
+      adattatoRef.current = {
+        riquadro, maxH: riquadro.style.maxHeight, ov: riquadro.style.overflowY,
+        sfondo, align: sfondo?.style.alignItems, pad: sfondo?.style.paddingTop,
       }
-      const rf = fisso.getBoundingClientRect()
-      const sposta = Math.min(r.bottom - limite + 8, Math.max(0, rf.top - 8))
-      const prec = fisso.dataset.dcTrasfPrec || ''
-      fisso.style.transform = `${prec} translateY(-${sposta}px)`.trim()
-      // Se non basta, faccio scorrere il contenuto interno del modal.
-      if (el.getBoundingClientRect().bottom > limite) el.scrollIntoView({ block: 'nearest' })
+      if (sfondo) {
+        sfondo.style.alignItems = 'flex-start'
+        sfondo.style.paddingTop = '8px'
+      }
+      riquadro.style.maxHeight = spazio + 'px'
+      riquadro.style.overflowY = 'auto'
     } else {
-      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      // Campo dentro la pagina: lascio spazio in fondo per poter scorrere.
+      adattatoRef.current = { body: true, bodyPad: document.body.style.paddingBottom }
+      document.body.style.paddingBottom = h + 16 + 'px'
     }
-  }, [abbassa])
+    setTimeout(() => { try { el.scrollIntoView({ block: 'nearest' }) } catch {} }, 0)
+  }, [ripristina])
+
+  const apri = useCallback((el, tipo) => {
+    campoRef.current = el
+    setModo(tipo)
+    setPagina('lettere')
+    setMaiusc(true)
+    setAperta(true)
+    setTimeout(() => adatta(el), 60)
+  }, [adatta])
 
   useEffect(() => {
     if (!attiva) { chiudi(); return }
 
-    function suFocus(e) {
-      const t = tipoCampo(e.target)
-      if (!t) return
-      campoRef.current = e.target
-      setModo(t)
-      setPagina('lettere')
-      setMaiusc(true)
-      setAperta(true)
-      setTimeout(() => sistemaVista(e.target), 60)
-    }
-
-    // Chiusura toccando fuori: non sulla tastiera e non su un campo.
+    // Il tocco e' l'unico modo per aprirla: con pointerdown funziona anche
+    // sui campi che hanno gia' il fuoco (modal con autoFocus).
     function suPointerDown(e) {
+      const tipo = tipoCampo(e.target)
+      if (tipo) { apri(e.target, tipo); return }
       if (!apertaRef.current) return
-      const t = e.target
-      if (t?.closest?.('[data-dc-tastiera]')) return
-      if (tipoCampo(t)) return
+      if (e.target?.closest?.('[data-dc-tastiera]')) return
+      const r = adattatoRef.current?.riquadro
+      if (r && r.contains(e.target)) return   // dentro la finestra: si puo' scorrere
       chiudi()
     }
 
     function suEsc(e) { if (e.key === 'Escape') chiudi() }
 
-    document.addEventListener('focusin', suFocus)
     document.addEventListener('pointerdown', suPointerDown, true)
     document.addEventListener('keydown', suEsc)
     return () => {
-      document.removeEventListener('focusin', suFocus)
       document.removeEventListener('pointerdown', suPointerDown, true)
       document.removeEventListener('keydown', suEsc)
     }
-  }, [attiva, chiudi, sistemaVista])
+  }, [attiva, chiudi, apri])
 
   function premi(car) {
     const el = campoRef.current
@@ -202,12 +210,21 @@ export default function TastieraTouch() {
     }
   }
 
+  // Invio: passa al campo successivo della stessa finestra, senza chiudere.
   function invio() {
     const el = campoRef.current
-    if (el) {
-      const form = el.closest('form')
-      if (form) form.requestSubmit?.()
+    if (!el) { chiudi(); return }
+    const radice = el.closest('form') || adattatoRef.current?.riquadro || document.body
+    const campi = Array.from(radice.querySelectorAll('input, textarea')).filter(x => tipoCampo(x))
+    const i = campi.indexOf(el)
+    const prossimo = i >= 0 ? campi[i + 1] : null
+    if (prossimo) {
+      try { prossimo.focus() } catch {}
+      apri(prossimo, tipoCampo(prossimo))
+      return
     }
+    const form = el.closest('form')
+    if (form) form.requestSubmit?.()
     chiudi()
   }
 
@@ -222,8 +239,6 @@ export default function TastieraTouch() {
   })
   const riga = { display: 'flex', justifyContent: 'center' }
 
-  // L'azione sta su pointerdown: cosi' il campo non perde il fuoco
-  // e il tasto funziona sia col dito sia col mouse.
   const Tasto = ({ car, etichetta, largo = 1, speciale, azione }) => (
     <button
       type="button"
@@ -237,7 +252,7 @@ export default function TastieraTouch() {
       data-dc-tastiera=""
       ref={n => { if (n) altezzaRef.current = n.getBoundingClientRect().height }}
       style={{
-        position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 9000,
+        position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 2000000,
         background: 'var(--dc-bg)', borderTop: '2px solid rgba(var(--dc-text-rgb), 0.18)',
         padding: '8px 10px 12px', boxShadow: '0 -8px 30px rgba(0,0,0,0.35)',
       }}
@@ -264,7 +279,7 @@ export default function TastieraTouch() {
             <Tasto etichetta="⌫" speciale azione={cancella} />
           </div>
           <div style={riga}>
-            <Tasto etichetta="OK" largo={3} speciale azione={invio} />
+            <Tasto etichetta="Avanti" largo={3} speciale azione={invio} />
           </div>
         </div>
       ) : (
@@ -296,7 +311,7 @@ export default function TastieraTouch() {
             <Tasto car="," />
             <Tasto car=" " etichetta="spazio" largo={5} />
             <Tasto car="." />
-            <Tasto etichetta="Invio" largo={2} speciale azione={invio} />
+            <Tasto etichetta="Avanti" largo={2} speciale azione={invio} />
           </div>
         </div>
       )}
