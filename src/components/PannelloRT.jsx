@@ -35,7 +35,7 @@ async function callRT(marca, body) {
   }
 }
 
-export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, onChiusura, negozioId }) {
+export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, onChiusura, negozioId, extra }) {
   const [loading, setLoading] = useState(false)
   const [conferma, setConferma] = useState(null)
   const [risultato, setRisultato] = useState(null)
@@ -51,7 +51,9 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
     alNumero: 0,
   })
 
-  if (!rtConfig?.ip) return null
+  if (!rtConfig?.ip) return extra
+    ? (<div style={{ position:'fixed', top:8, left:220, zIndex:400, display:'flex', alignItems:'center', gap:8 }}>{extra}</div>)
+    : null
 
   async function chiamaRT(azione, dati) {
     setLoading(true)
@@ -429,6 +431,7 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
             🗃️ Apri Cassetto 
           </button>
         )}
+        {extra}
       </div>
 
 

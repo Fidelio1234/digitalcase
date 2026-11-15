@@ -4,6 +4,7 @@ import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozio } from '@/context/NegozioContext'
 import PannelloRT from '@/components/PannelloRT'
+import InterruttoriRapidi from '@/components/InterruttoriRapidi'
 import { totaliPerIva } from '@/lib/iva'
 import { nuovoIdScontrino, accodaScontrino, contaCoda, esitoInCoda, togliDallaCoda, sincronizzaCoda, attendiMax } from '@/lib/coda-scontrini'
 import { soloAscii } from '@/lib/preconto-rt'
@@ -1915,7 +1916,7 @@ export default function CassaPage() {
           </div>
         </div>
       )}
-<PannelloRT
+<PannelloRT extra={<InterruttoriRapidi />}
   rtConfig={rtConfig}
   mappatura={rtMappatura}
   scontrino={righe.length > 0 ? { righe, metodo: 'contanti', totale, resto: 0, contatto: null } : null}
