@@ -4,16 +4,17 @@ import { useEffect, useRef, useState, useCallback } from 'react'
   Tastiera a schermo di DigitalCase.
   Serve sulle casse touch, dove Windows non apre la sua toccando i campi.
 
-  - Si accende per dispositivo: Configurazione > Tastiera a schermo (localStorage 'dc_tastiera').
-  - Si apre SOLO toccando un campo: se il fuoco arriva dal codice (modal con
-    autoFocus) resta chiusa, altrimenti coprirebbe la finestra appena aperta.
+  - Si accende per dispositivo: tasto "Tastierino" nella barra della cassa (localStorage 'dc_tastiera').
+  - Si apre toccando un campo e anche quando il fuoco arriva dal codice
+    (modal con autoFocus): cosi' il tastierino e' gia' pronto.
   - Quando si apre, il modal viene accorciato allo spazio libero sopra la
     tastiera e reso scorrevole: cosi' si raggiungono anche i campi in basso.
   - Invio passa al campo successivo senza chiudere la tastiera.
   - Toccando dentro il modal non si chiude (si puo' scorrere); si chiude
     toccando fuori, con la X o con Esc.
   - Non si apre sui campi con data-no-tastiera (lettori QR e codice a barre),
-    ne' su date, colori, file e caselle.
+    ne' su date, colori, file e caselle. Con data-no-autotastiera si apre
+    solo al tocco.
   - Non intercetta la tastiera fisica.
 */
 
@@ -164,8 +165,9 @@ export default function TastieraTouch() {
   useEffect(() => {
     if (!attiva) { chiudi(); return }
 
-    // Il tocco e' l'unico modo per aprirla: con pointerdown funziona anche
-    // sui campi che hanno gia' il fuoco (modal con autoFocus).
+    // Due strade per aprirla: il tocco su un campo (pointerdown, che funziona
+    // anche sui campi gia' a fuoco) e il fuoco che arriva da solo, come nei
+    // modal che montano un campo con autoFocus.
     function suPointerDown(e) {
       const tipo = tipoCampo(e.target)
       if (tipo) { apri(e.target, tipo); return }
@@ -178,10 +180,20 @@ export default function TastieraTouch() {
 
     function suEsc(e) { if (e.key === 'Escape') chiudi() }
 
+    function suFocusIn(e) {
+      // Qualche campo prende il fuoco da solo ma non deve aprire niente
+      // (la nota delle aggiunte): la', il tocco resta l'unico modo.
+      if (e.target?.hasAttribute?.('data-no-autotastiera')) return
+      const tipo = tipoCampo(e.target)
+      if (tipo) apri(e.target, tipo)
+    }
+
     document.addEventListener('pointerdown', suPointerDown, true)
+    document.addEventListener('focusin', suFocusIn)
     document.addEventListener('keydown', suEsc)
     return () => {
       document.removeEventListener('pointerdown', suPointerDown, true)
+      document.removeEventListener('focusin', suFocusIn)
       document.removeEventListener('keydown', suEsc)
     }
   }, [attiva, chiudi, apri])

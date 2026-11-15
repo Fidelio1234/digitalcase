@@ -558,7 +558,7 @@ export default function AsportoPage() {
                 </div>
               )
             })()}
-            <textarea autoFocus value={notaTesto} onChange={e => setNotaTesto(e.target.value)}
+            <textarea autoFocus data-no-autotastiera value={notaTesto} onChange={e => setNotaTesto(e.target.value)}
               placeholder={notaTipo === 'rimozione' ? 'es. senza mozzarella...' : 'es. con funghi...'}
               rows={3}
               style={{background:'var(--dc-surface2)',border:'1px solid var(--dc-border)',borderRadius:10,padding:12,color:'var(--dc-text)',fontSize:'0.9rem',resize:'none',fontFamily:"'DM Sans',sans-serif"}}
