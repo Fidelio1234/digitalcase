@@ -46,6 +46,7 @@ export default function OrdiniPage() {
   const [numCoperti, setNumCoperti] = useState(2)
   const [invioOk, setInvioOk] = useState(false)
   const [timer, setTimer] = useState(0)
+  const attesaRef = useRef(null)
   const [showErrore, setShowErrore] = useState(false)
 const [erroreMsg, setErroreMsg] = useState('')
 
@@ -66,6 +67,20 @@ const [erroreMsg, setErroreMsg] = useState('')
     setReparti(r.filter(r => r.abilitato))
     if (r.length > 0) setRepartoAttivo(prev => prev || r.filter(r => r.abilitato)[0]?.id)
   }, [NEGOZIO_ID])
+
+  // ── solo i tavoli, per gli aggiornamenti durante il servizio ────────────
+  // Prima ogni cambiamento di un tavolo faceva ricaricare anche impostazioni e
+  // reparti: tre richieste al posto di una, e i tavoli cambiano a ogni comanda.
+  const numeroTavoli = impostazioni.numeroTavoli
+  const caricaTavoli = useCallback(async () => {
+    if (!NEGOZIO_ID) return
+    const t = await getTavoliDb(NEGOZIO_ID)
+    const tavMap = Object.fromEntries(t.map(x => [x.numero, x]))
+    setTavoli(Array.from({ length: numeroTavoli }, (_, i) => {
+      const n = i + 1
+      return tavMap[n] || { id: null, numero: n, stato: 'libero', coperti: 0, righe: [], ultimoOrdine: null, apertoAlle: null }
+    }))
+  }, [NEGOZIO_ID, numeroTavoli])
 
   useEffect(() => {
     if (loading) return
@@ -144,10 +159,18 @@ const [erroreMsg, setErroreMsg] = useState('')
         schema: 'public',
         table: 'tavoli',
         filter: `negozio_id=eq.${NEGOZIO_ID}`
-      }, () => { carica() })
+      }, () => {
+        // Raggruppa gli avvisi ravvicinati: una comanda con piu' righe ne produce
+        // diversi di fila, e ricaricare a ogni singolo avviso e' sprecato.
+        clearTimeout(attesaRef.current)
+        attesaRef.current = setTimeout(() => { caricaTavoli() }, 400)
+      })
       .subscribe()
-    return () => supabase.removeChannel(channel)
-  }, [NEGOZIO_ID, carica])
+    return () => {
+      clearTimeout(attesaRef.current)
+      supabase.removeChannel(channel)
+    }
+  }, [NEGOZIO_ID, caricaTavoli])
 
 function apriTavolo(tavolo) {
     if (impostazioni.copertoAbilitato && tavolo.stato === 'libero') {
