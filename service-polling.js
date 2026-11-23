@@ -25,6 +25,12 @@ const SUPABASE_KEY = env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const NEGOZIO_ID = env.NEXT_PUBLIC_NEGOZIO_ID
 const STAMPANTE_SERVICE = 'http://127.0.0.1:3002'
 const POLL_INTERVAL = 2000
+// Oltre questo tempo una richiesta non e' lenta: e' morta (connessione aperta su un
+// router impallato). Meglio fallire e ritentare al giro dopo che restare appesi.
+const TIMEOUT_RETE = 15000
+// Rete di sicurezza: se un ciclo non finisce entro questo tempo lo si considera
+// perso e si riparte, qualunque sia il punto in cui si e' bloccato.
+const CICLO_PERSO = 90000
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
   console.error('❌ Variabili .env.local mancanti!')
@@ -48,6 +54,8 @@ function httpGet(url, headers = {}) {
       })
     })
     req.on('error', reject)
+    // Senza questo, un router impallato lascia la richiesta appesa per sempre
+    req.setTimeout(TIMEOUT_RETE, () => req.destroy(new Error('Supabase non risponde entro ' + (TIMEOUT_RETE/1000) + 's (GET)')))
     req.end()
   })
 }
@@ -73,6 +81,7 @@ function httpPatch(url, body, headers = {}) {
       res.on('end', () => resolve(d))
     })
     req.on('error', reject)
+    req.setTimeout(TIMEOUT_RETE, () => req.destroy(new Error('Supabase non risponde entro ' + (TIMEOUT_RETE/1000) + 's (PATCH)')))
     req.write(data)
     req.end()
   })
@@ -186,12 +195,19 @@ async function stampaTavolo(tavolo, pending, attive, reparti) {
 }
 
 // ── POLLING ──────────────────────────────────────────────────────────────────
+let pollingDalle = 0  // quando e' partito il ciclo in corso, per accorgersi se si blocca
 let isPolling = false // evita cicli sovrapposti: senza cancellazione anticipata,
                        // due poll() in parallelo potrebbero stampare la stessa comanda due volte
 
 async function poll() {
-  if (isPolling) return // ciclo precedente ancora in corso, salta questo giro
+  if (isPolling) {
+    // Un ciclo che dura piu' di CICLO_PERSO non sta lavorando: e' bloccato.
+    // Senza questa uscita il servizio resterebbe muto fino al riavvio a mano.
+    if (Date.now() - pollingDalle < CICLO_PERSO) return
+    console.error(`⚠ Ciclo bloccato da oltre ${CICLO_PERSO/1000}s: riparto comunque`)
+  }
   isPolling = true
+  pollingDalle = Date.now()
 
   try {
     // Cerca tavoli con comanda_pending
