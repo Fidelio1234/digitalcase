@@ -505,6 +505,7 @@ export async function chiudiTavoloDb(negozioId, numero) {
       ultimo_ordine: null,
       aperto_alle: null,
       divisione: null,
+      comanda_pending: null,
     })
     .eq('negozio_id', negozioId)
     .eq('numero', numero)

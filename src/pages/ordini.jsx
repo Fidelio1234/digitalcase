@@ -4,6 +4,7 @@ import Head from 'next/head'
 import { useAuth } from '@/context/AuthContext'
 import { getTavoliDb, salvaTavoloDb, getRepartiDb, getImpostazioniDb } from '@/lib/supabase-db'
 import { stampaComanda } from '@/lib/stampante'
+import { attendiStampa } from '@/lib/comande-attesa'
 import { useNegozioId } from '@/hooks/useNegozioId'
 import { supabase } from '@/lib/supabase'
 
@@ -45,6 +46,8 @@ export default function OrdiniPage() {
   const [modalCoperti, setModalCoperti] = useState(null)
   const [numCoperti, setNumCoperti] = useState(2)
   const [invioOk, setInvioOk] = useState(false)
+  const [stampaInCorso, setStampaInCorso] = useState(false)
+  const [stampaFallita, setStampaFallita] = useState(false)
   const [timer, setTimer] = useState(0)
   const attesaRef = useRef(null)
   const [showErrore, setShowErrore] = useState(false)
@@ -367,7 +370,19 @@ function salvaNota(id, nota, tipo = 'rimozione', costoAggiunta = 50) {
     })
 
     if (righeComanda.length > 0) {
-      await stampaComanda(tavoloAttivo, righeComanda, 'comanda', reparti, NEGOZIO_ID)
+      const esito = await stampaComanda(tavoloAttivo, righeComanda, 'comanda', reparti, NEGOZIO_ID)
+      // esito nullo = nessuna stampante comande configurata: non c'e' stampa da attendere
+      if (esito?.id) {
+        setStampaInCorso(true)
+        const uscita = await attendiStampa(NEGOZIO_ID, tavoloAttivo, esito.id)
+        setStampaInCorso(false)
+        if (!uscita) {
+          setStampaFallita(true)
+          setRigheComanda([])
+          carica()
+          return
+        }
+      }
     }
 
     setInvioOk(true)
@@ -626,7 +641,7 @@ if (notaModal !== null) {
           <div style={{ fontWeight:700 }}>🍽️ Tavolo {tavoloAttivo}</div>
           <button onClick={inviaComanda} disabled={righeComanda.length === 0}
             style={{ padding:'8px 16px', borderRadius:10, border:'none', background: righeComanda.length === 0 ? 'var(--dc-surface2)' : 'var(--dc-verde)', color: righeComanda.length === 0 ? 'var(--dc-muted)' : 'var(--dc-bg)', fontWeight:700, cursor: righeComanda.length === 0 ? 'not-allowed' : 'pointer', fontSize:'0.82rem' }}>
-            {invioOk ? '✓ Inviato!' : '✓ Invia comanda'}
+            {stampaInCorso ? '⏳ In stampa...' : invioOk ? '✓ Stampata!' : '✓ Invia comanda'}
           </button>
         </div>
 
@@ -736,6 +751,36 @@ if (notaModal !== null) {
           
         )}
         {/* MODAL SUCCESSO */}
+{stampaInCorso && (
+  <div style={{ position:'fixed', inset:0, zIndex:9998, background:'rgba(var(--dc-bg-rgb), 0.85)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+    <div style={{ background:'var(--dc-surface)', border:'2px solid var(--dc-giallo)', borderRadius:24, padding:'36px 44px', display:'flex', flexDirection:'column', alignItems:'center', gap:14 }}>
+      <div style={{ width:44, height:44, border:'4px solid rgba(var(--dc-forte-rgb), 0.2)', borderTopColor:'var(--dc-giallo)', borderRadius:'50%', animation:'giraComanda 0.8s linear infinite' }} />
+      <div style={{ fontSize:'1.05rem', fontWeight:700, color:'var(--dc-giallo)' }}>Stampa in corso...</div>
+      <div style={{ fontSize:'0.82rem', color:'var(--dc-text2)', textAlign:'center', maxWidth:240 }}>Aspetto la conferma dalla cucina</div>
+    </div>
+    <style>{`@keyframes giraComanda { to { transform:rotate(360deg) } }`}</style>
+  </div>
+)}
+
+{stampaFallita && (
+  <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,0.88)', display:'flex', alignItems:'center', justifyContent:'center', padding:18 }}>
+    <div style={{ background:'var(--dc-surface)', border:'3px solid #b00020', borderRadius:22, padding:'26px 24px', display:'flex', flexDirection:'column', alignItems:'center', gap:12, maxWidth:360 }}>
+      <div style={{ fontSize:'2.4rem' }}>&#128680;</div>
+      <div style={{ fontSize:'1.05rem', fontWeight:800, color:'#ff5468', textAlign:'center' }}>LA COMANDA NON E&apos; USCITA</div>
+      <div style={{ fontSize:'0.88rem', color:'var(--dc-text)', textAlign:'center', lineHeight:1.45 }}>
+        La stampante della cucina non ha risposto. Avvisa a voce e controlla il computer delle comande.
+      </div>
+      <div style={{ fontSize:'0.82rem', color:'var(--dc-giallo)', textAlign:'center', lineHeight:1.4, background:'rgba(var(--dc-giallo-rgb), 0.1)', padding:'10px 12px', borderRadius:10 }}>
+        L&apos;ordine e&apos; registrato sul tavolo e la comanda esce da sola appena il computer riparte.
+        <b> Non rimandarla</b>: uscirebbe doppia.
+      </div>
+      <button onClick={() => setStampaFallita(false)} style={{ background:'#b00020', border:'none', borderRadius:12, color:'#fff', padding:'12px 30px', cursor:'pointer', fontSize:'0.98rem', fontWeight:700, marginTop:2 }}>
+        Ho capito
+      </button>
+    </div>
+  </div>
+)}
+
 {invioOk && (
   <div style={{
     position:'fixed', inset:0, zIndex:9999,

@@ -3,6 +3,8 @@ import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
 import { getTavoliDb, salvaTavoloDb, chiudiTavoloDb, getImpostazioniDb, getRepartiDb, salvaStoricoTavolo } from '@/lib/supabase-db'
 import { stampaComanda } from '@/lib/stampante'
+import AvvisoComande from '@/components/AvvisoComande'
+import { attendiStampa } from '@/lib/comande-attesa'
 import { supabase } from '@/lib/supabase'
 import { useNegozioId } from '@/hooks/useNegozioId'
 import { useNegozio } from '@/context/NegozioContext'
@@ -87,6 +89,8 @@ export default function TavoliPage() {
   const [modalCoperti, setModalCoperti] = useState(null)
   const [numCoperti, setNumCoperti] = useState(1)
   const [invioOk, setInvioOk] = useState(false)
+  const [stampaInCorso, setStampaInCorso] = useState(false)
+  const [stampaFallita, setStampaFallita] = useState(false)
   const [notaModal, setNotaModal] = useState(null)
   const [notaTesto, setNotaTesto] = useState('')
   const [notaTipo, setNotaTipo] = useState('rimozione')
@@ -503,7 +507,22 @@ async function inviaComandaInterna() {
     }
 
     if (righeNuove.length > 0) {
-      await stampaComanda(tavoloAttivo, righeNuove, 'comanda', reparti, NEGOZIO_ID)
+      const esito = await stampaComanda(tavoloAttivo, righeNuove, 'comanda', reparti, NEGOZIO_ID)
+      // esito nullo = nessuna stampante comande configurata: non c'e' stampa da attendere
+      if (esito?.id) {
+        setStampaInCorso(true)
+        const uscita = await attendiStampa(NEGOZIO_ID, tavoloAttivo, esito.id)
+        setStampaInCorso(false)
+        if (!uscita) {
+          // Il tavolo e' gia' salvato: un secondo invio raddoppierebbe le righe.
+          // Si resta sulla schermata del tavolo, dove vive l'avviso di errore.
+          setStampaFallita(true)
+          setRigheComanda([])
+          setInputCents(0)
+          carica()
+          return
+        }
+      }
     }
 
     setInvioOk(true)
@@ -644,6 +663,7 @@ async function inviaComandaInterna() {
   if (vista === 'comanda') {
     return (
       <div style={{ display:'flex', height:'100vh', background:'var(--dc-bg)', color:'var(--dc-text)', fontFamily:"'DM Sans', sans-serif" }}>
+        <AvvisoComande negozioId={NEGOZIO_ID} />
 
         {/* SINISTRA — tastiera */}
         <div style={{ width:240, background:'var(--dc-surface)', borderRight:'1px solid var(--dc-surface2)', display:'flex', flexDirection:'column', padding:16, gap:8, flexShrink:0 }}>
@@ -866,6 +886,39 @@ setShowConto(true)
             )
           })}
         </div>
+{/* IN ATTESA DELLA STAMPA — non e' finita finche' la carta non e' uscita */}
+{stampaInCorso && (
+  <div style={{ position:'fixed', inset:0, zIndex:9998, background:'rgba(var(--dc-bg-rgb), 0.85)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+    <div style={{ background:'var(--dc-surface)', border:'2px solid var(--dc-giallo)', borderRadius:24, padding:'40px 56px', display:'flex', flexDirection:'column', alignItems:'center', gap:16 }}>
+      <div style={{ width:48, height:48, border:'4px solid rgba(var(--dc-forte-rgb), 0.2)', borderTopColor:'var(--dc-giallo)', borderRadius:'50%', animation:'giraComanda 0.8s linear infinite' }} />
+      <div style={{ fontSize:'1.1rem', fontWeight:700, color:'var(--dc-giallo)' }}>Stampa in corso...</div>
+      <div style={{ fontSize:'0.85rem', color:'var(--dc-text2)', textAlign:'center', maxWidth:260 }}>Aspetto la conferma dalla cucina</div>
+    </div>
+    <style>{`@keyframes giraComanda { to { transform:rotate(360deg) } }`}</style>
+  </div>
+)}
+
+{/* STAMPA FALLITA — il cameriere deve saperlo prima di lasciare il tavolo */}
+{stampaFallita && (
+  <div style={{ position:'fixed', inset:0, zIndex:10000, background:'rgba(0,0,0,0.88)', display:'flex', alignItems:'center', justifyContent:'center', padding:20 }}>
+    <div style={{ background:'var(--dc-surface)', border:'3px solid #b00020', borderRadius:24, padding:'32px 36px', display:'flex', flexDirection:'column', alignItems:'center', gap:14, maxWidth:420 }}>
+      <div style={{ fontSize:'2.6rem' }}>&#128680;</div>
+      <div style={{ fontSize:'1.15rem', fontWeight:800, color:'#ff5468', textAlign:'center' }}>LA COMANDA NON E&apos; USCITA</div>
+      <div style={{ fontSize:'0.92rem', color:'var(--dc-text)', textAlign:'center', lineHeight:1.45 }}>
+        La stampante della cucina non ha risposto. Controlla che sia accesa e che sul computer
+        delle comande la finestra del servizio di stampa sia aperta.
+      </div>
+      <div style={{ fontSize:'0.85rem', color:'var(--dc-giallo)', textAlign:'center', lineHeight:1.4, background:'rgba(var(--dc-giallo-rgb), 0.1)', padding:'10px 12px', borderRadius:10 }}>
+        La comanda resta in coda ed esce da sola appena il computer riparte.
+        <b> Non rimandarla</b>: uscirebbe doppia.
+      </div>
+      <button onClick={() => setStampaFallita(false)} style={{ background:'#b00020', border:'none', borderRadius:12, color:'#fff', padding:'12px 32px', cursor:'pointer', fontSize:'1rem', fontWeight:700, marginTop:4 }}>
+        Ho capito
+      </button>
+    </div>
+  </div>
+)}
+
 {/* MODAL SUCCESSO */}
 {invioOk && (
           <div style={{
@@ -889,7 +942,7 @@ setShowConto(true)
                   <polyline points="20 6 9 17 4 12"/>
                 </svg>
               </div>
-              <div style={{ fontSize:'1.1rem', fontWeight:700, color:'var(--dc-verde)' }}>Comanda inviata!</div>
+              <div style={{ fontSize:'1.1rem', fontWeight:700, color:'var(--dc-verde)' }}>Comanda stampata!</div>
             </div>
             <style>{`@keyframes popIn { from { transform:scale(0.7); opacity:0 } to { transform:scale(1); opacity:1 } }`}</style>
           </div>
@@ -1211,6 +1264,7 @@ setShowConto(true)
   // ── VISTA GRIGLIA TAVOLI ─────────────────────────────────────────────────
   return (
     <div style={{ minHeight:'100vh', background:'var(--dc-bg)', color:'var(--dc-text)', fontFamily:"'DM Sans', sans-serif" }}>
+      <AvvisoComande negozioId={NEGOZIO_ID} />
       <header style={{ display:'flex', alignItems:'center', justifyContent:'space-between', padding:'12px 20px', background:'var(--dc-surface)', borderBottom:'1px solid var(--dc-surface2)' }}>
         <button onClick={() => router.replace('/cassa')} style={{ background:'transparent', border:'1px solid rgba(var(--dc-forte-rgb), 0.267)', borderRadius:10, color:'var(--dc-menta)', padding:'8px 16px', cursor:'pointer', fontSize:'0.92rem' }}>
           ← Cassa

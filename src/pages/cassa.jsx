@@ -19,6 +19,7 @@ import { aggiornaStatoRtScontrinoDb } from '@/lib/supabase-db'
 import { sincronizzaBase, verificaScontrino, registraInvio, annullaInvio, segnalaProblemaStampa, EVENTO_RIFAI_SCONTRINO, CHIAVE_DA_RIFARE, versioneSupporta84F, escludiVerifica } from '@/lib/scontrino3i'
 import { parse88F } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
+import AvvisoComande from '@/components/AvvisoComande'
 import Head from 'next/head'
 
 
@@ -1966,6 +1967,7 @@ export default function CassaPage() {
           </div>
         </div>
       )}
+<AvvisoComande negozioId={NEGOZIO_ID} />
 <PannelloRT
   rtConfig={rtConfig}
   mappatura={rtMappatura}

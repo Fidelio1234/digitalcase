@@ -11,7 +11,7 @@ export async function stampaComanda(tavolo, righe, tipo = 'comanda', reparti = [
     .eq('negozio_id', NEGOZIO_ID)
     .maybeSingle()
   const haStampanti = (imp?.stampanti || []).some(s => s.attiva && s.ip)
-  if (!haStampanti) return
+  if (!haStampanti) return null
   let righeFinali = righe
   
 
@@ -31,15 +31,19 @@ export async function stampaComanda(tavolo, righe, tipo = 'comanda', reparti = [
       // Una comanda non ancora stampata non si sovrascrive con un preconto
       // (il preconto si può rilanciare, la comanda no)
       console.warn('stampaComanda: comanda in attesa, preconto non accodato')
-      return
+      return null
     }
   }
 
   // Salva comanda_pending su Supabase
   // Il service-polling.js locale la leggerà e stamperà
+  const idComanda = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
   await supabase
     .from('tavoli')
-    .update({ comanda_pending: { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), righe: righeFinali, tipo, reparti: reparti.map(r => ({ id: r.id, uscita: r.uscita || 1 })) } })
+    .update({ comanda_pending: { id: idComanda, ts: Date.now(), righe: righeFinali, tipo, reparti: reparti.map(r => ({ id: r.id, uscita: r.uscita || 1 })) } })
     .eq('negozio_id', NEGOZIO_ID)
     .eq('numero', tavolo)
+
+  // Chi ha mandato la comanda deve poter aspettare la stampa vera
+  return { id: idComanda }
 }
