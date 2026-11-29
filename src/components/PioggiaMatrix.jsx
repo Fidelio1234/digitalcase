@@ -60,8 +60,11 @@ export default function PioggiaMatrix() {
 
     function misura() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
-      larghezza = window.innerWidth
-      altezza = window.innerHeight
+      // clientWidth esclude la barra di scorrimento, innerWidth no: con
+      // innerWidth il canvas sporge di qualche pixel e fa comparire lo
+      // scorrimento laterale
+      larghezza = document.documentElement.clientWidth
+      altezza = document.documentElement.clientHeight
       canvas.width = larghezza * dpr
       canvas.height = altezza * dpr
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
