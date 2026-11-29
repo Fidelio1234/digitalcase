@@ -1,4 +1,13 @@
 .screen {
+  /* L'ingresso resta scuro anche per i negozi con il tema chiaro: la pioggia
+     e' verde su nero. Entrati nel programma, il tema torna quello scelto. */
+  --dc-bg: #08090c;       --dc-bg-rgb: 8, 9, 12;
+  --dc-surface: #111318;  --dc-surface-rgb: 17, 19, 24;
+  --dc-surface2: #1a1c24; --dc-surface2-rgb: 26, 28, 36;
+  --dc-border: #252830;   --dc-border-rgb: 37, 40, 48;
+  --dc-text: #eef0f6;     --dc-text-rgb: 238, 240, 246;
+  --dc-muted: #5a5d6e;    --dc-muted-rgb: 90, 93, 110;
+
   --accent: var(--dc-verde);
   --accent-dim: rgba(var(--dc-verde-rgb), 0.12);
   --accent-glow: rgba(var(--dc-verde-rgb), 0.25);

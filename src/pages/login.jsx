@@ -3,6 +3,7 @@ import { useRouter } from 'next/router'
 import Head from 'next/head'
 import { useAuth } from '@/context/AuthContext'
 import styles from '@/styles/Login.module.css'
+import PioggiaMatrix from '@/components/PioggiaMatrix'
 
 
 const MAX_ATTEMPTS = 3
@@ -238,8 +239,7 @@ router.replace(redirect)
     <>
     <Head><link rel="manifest" href={manifestHref} /></Head>
     <div className={styles.screen}>
-      
-      <div className={styles.bgGrid} />
+      <PioggiaMatrix />
 
 
       <div className={styles.bgGlow} />
