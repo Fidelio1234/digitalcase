@@ -2,11 +2,16 @@ import { useState, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { parse88F, eseguiChiusuraVerificata, ESITI, chiusuraEseguita, chiusuraDaConfermare } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
+import { ENQ_AZZERAMENTI, numeroEnq } from '@/lib/rch'
 
 // RCH / Ditron: il programma non puo' rileggere lo stato della cassa come fa con la 3i,
 // quindi puo' solo controllare che il comando sia stato accettato.
 const ESITI_RT = {
   ...ESITI,
+  chiusura_verificata: {
+    colore: '#00e5a0', icona: '\u2713', titolo: 'CHIUSURA ESEGUITA',
+    testo: "La cassa ha eseguito la chiusura: il numero di azzeramenti e' aumentato. L'invio all'Agenzia delle Entrate avviene con la trasmissione automatica della cassa.",
+  },
   comando_accettato: {
     colore: '#ffb830', icona: '!', titolo: 'COMANDO ACCETTATO',
     testo: "La cassa ha accettato il comando di chiusura. Controlla che abbia stampato lo scontrino di chiusura Z: con questa cassa il programma non puo' verificarlo.",
@@ -184,6 +189,23 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
 
 
   // Chiusura RCH / Ditron: la riga in "chiusure" si salva solo se la cassa ha accettato il comando.
+  // Legge dalla cassa RCH quante chiusure Z ha fatto finora.
+  // null se la cassa non risponde all'interrogazione (firmware vecchio):
+  // in quel caso si torna a dire soltanto che il comando e' stato accettato.
+  async function leggiAzzeramentiRch() {
+    try {
+      const res = await callRT('rch', {
+        ip: rtConfig.ip,
+        porta: rtConfig.porta || 80,
+        comandi: [ENQ_AZZERAMENTI],
+      })
+      return numeroEnq(res, '?7')
+    } catch (e) {
+      console.warn('RCH: lettura azzeramenti non riuscita —', e.message)
+      return null
+    }
+  }
+
   async function chiusuraGenerica(tipo) {
     if (chiusuraInCorso.current) return
     chiusuraInCorso.current = true
@@ -194,10 +216,24 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
     setChiusuraFase('chiusura')
     let r
     try {
+      // Sulle RCH si legge il contatore degli azzeramenti prima e dopo: se e'
+      // aumentato, la chiusura e' stata fatta davvero. Stesso principio del
+      // comando 88F sulle 3i.
+      const azzPrima = rtConfig.marca === 'rch' ? await leggiAzzeramentiRch() : null
+
       const res = await chiamaRT('chiusura_fiscale', { tipo })
       console.log('📟 Risposta cassa (chiusura Z):', JSON.stringify(res))
       r = esitoChiusuraGenerica(res)
-      if (r.esito === 'comando_accettato') {
+
+      if (r.esito === 'comando_accettato' && azzPrima !== null) {
+        const azzDopo = await leggiAzzeramentiRch()
+        if (azzDopo !== null) {
+          r = azzDopo > azzPrima
+            ? { esito: 'chiusura_verificata', dettaglio: 'Azzeramento n. ' + azzDopo + ', letto dalla cassa dopo la chiusura.' }
+            : { esito: 'non_eseguita', dettaglio: 'La cassa ha accettato il comando ma il numero di azzeramenti non e\' cambiato (' + azzDopo + '): la chiusura non risulta eseguita.' }
+        }
+      }
+      if (r.esito === 'comando_accettato' || r.esito === 'chiusura_verificata') {
         try {
           await salvaChiusura('inviata')
         } catch (e) {

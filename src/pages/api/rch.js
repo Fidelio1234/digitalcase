@@ -6,7 +6,9 @@ export default async function handler(req, res) {
   if (!ip) return res.status(400).json({ error: 'IP cassa mancante' })
   if (!comandi?.length) return res.status(400).json({ error: 'Nessun comando' })
 
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<Service>\n${comandi.map(c => `  <cmd>${c}</cmd>`).join('\n')}\n</Service>`
+  // I comandi di interrogazione contengono "<<": senza escape l'XML e' rotto
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<Service>\n${comandi.map(c => `  <cmd>${esc(c)}</cmd>`).join('\n')}\n</Service>`
 
   try {
     const response = await fetch(`http://${ip}:${porta}/service.cgi`, {
@@ -32,7 +34,15 @@ export default async function handler(req, res) {
     if (errorCode !== '0') return res.json({ ok: false, error: `Errore cassa E${errorCode}`, errorCode })
     if (campo('printerError') !== '0') return res.json({ ok: false, error: 'Errore stampante della cassa' })
 
-    return res.json({ ok: true, lastCmd: parseInt(lastCmd) })
+    // Risposte alle interrogazioni: <ENQ><nome>?7</nome><valore>12</valore></ENQ>
+    const enq = {}
+    for (const blocco of testo.matchAll(/<ENQ>([\s\S]*?)<\/ENQ>/g)) {
+      const nome = blocco[1].match(/<nome>([\s\S]*?)<\/nome>/)?.[1]?.trim()
+      const valore = blocco[1].match(/<valore>([\s\S]*?)<\/valore>/)?.[1]?.trim()
+      if (nome) enq[nome] = valore
+    }
+
+    return res.json({ ok: true, lastCmd: parseInt(lastCmd), enq })
   } catch (err) {
     console.error('Errore RCH:', err.message)
     return res.status(200).json({ ok: false, error: err.message })

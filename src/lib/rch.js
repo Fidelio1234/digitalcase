@@ -39,6 +39,27 @@ export function buildScontrino(righe, metodo, rtConfig) {
   return comandi
 }
 
+// Comandi di interrogazione (manuale PrintF, cap. 8.4). Cominciano con "<<":
+// chi costruisce l'XML deve proteggerli, altrimenti il documento e' malformato.
+export const ENQ_AZZERAMENTI = '<</?7'   // numero di chiusure Z eseguite
+export const ENQ_DOCUMENTI   = '<</?p'   // numero di documenti commerciali
+export const ENQ_CORRISPETTIVO = '<</?1' // corrispettivo del giorno
+export const ENQ_MATRICOLA   = '<</?m'
+export const ENQ_FIRMWARE    = '<</?f'
+
+/**
+ * Estrae un numero dalla risposta a un'interrogazione.
+ * Restituisce null se la cassa non ha risposto: i firmware piu' vecchi non
+ * conoscono questi comandi, e in quel caso si torna al vecchio comportamento
+ * invece di dichiarare un guasto che non c'e'.
+ */
+export function numeroEnq(risposta, nome) {
+  const v = risposta?.enq?.[nome]
+  if (v === undefined || v === null) return null
+  const n = parseInt(String(v).replace(/[^0-9-]/g, ''), 10)
+  return Number.isFinite(n) ? n : null
+}
+
 export function buildChiusuraZ() {
   return ['=C3', '=C10']
 }

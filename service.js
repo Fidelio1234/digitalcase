@@ -205,7 +205,9 @@ async function inviaTCP3iRaw(ip, porta, comandi) {
 }
 
 async function inviaRCH(ip, porta, comandi) {
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<Service>\n${comandi.map(c => `  <cmd>${c}</cmd>`).join('\n')}\n</Service>`
+  // I comandi di interrogazione contengono "<<": senza escape l'XML e' rotto
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<Service>\n${comandi.map(c => `  <cmd>${esc(c)}</cmd>`).join('\n')}\n</Service>`
   const res = await fetch(`http://${ip}:${porta}/service.cgi`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/xml' },
