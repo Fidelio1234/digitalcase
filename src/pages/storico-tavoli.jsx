@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
+import { oggiLocale } from '@/lib/data-locale'
 import { supabase } from '@/lib/supabase'
 
 const fmt = c => (c / 100).toLocaleString('it-IT', { minimumFractionDigits: 2 })
@@ -13,7 +14,7 @@ export default function StoricoTavoliPage() {
 
   const [records, setRecords] = useState([])
   const [caricando, setCaricando] = useState(true)
-  const [filtroData, setFiltroData] = useState(new Date().toISOString().split('T')[0])
+  const [filtroData, setFiltroData] = useState(oggiLocale())
   const [filtroTavolo, setFiltroTavolo] = useState('')
   const [dettaglio, setDettaglio] = useState(null)
 

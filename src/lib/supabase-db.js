@@ -278,9 +278,10 @@ export async function getStoricoDb(negozioId, filtri = {}) {
     .order('timestamp_emissione', { ascending: false })
 
   if (filtri.data) {
-    // Giorno UTC [00:00Z, 00:00Z del giorno dopo): stessa regola del confronto per data nello Storico.
-    // (Prima: 'T00:00:00' senza fuso e senza l'ultimo secondo del giorno.)
-    const inizio = new Date(filtri.data + 'T00:00:00Z')
+    // Giornata LOCALE del negozio, convertita in UTC per il confronto.
+    // Prima qui c'era il giorno UTC: in Italia faceva cominciare la giornata
+    // all'01:00, e gli scontrini di mezzanotte finivano nel giorno prima.
+    const inizio = new Date(filtri.data + 'T00:00:00')
     if (!Number.isNaN(inizio.getTime())) {
       const fine = new Date(inizio.getTime() + 24 * 60 * 60 * 1000)
       query = query

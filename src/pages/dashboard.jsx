@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import { supabase } from '@/lib/supabase'
+import { oggiLocale, dataLocale, inizioGiorno, fineGiorno, giornoLocale } from '@/lib/data-locale'
 import Head from 'next/head'
 
 function getSlug() {
@@ -30,7 +31,7 @@ export default function DashboardPage() {
   const [negozioNome, setNegozioNome] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const [filtroData, setFiltroData] = useState(() => new Date().toISOString().split('T')[0])
+  const [filtroData, setFiltroData] = useState(oggiLocale)
   const [periodoGrafico, setPeriodoGrafico] = useState('giorno')
   const [scontrini, setScontrini] = useState([])
   const [scontriniGrafico, setScontriniGrafico] = useState([])
@@ -79,33 +80,33 @@ export default function DashboardPage() {
     setLoading(false)
   }
 
+  // Tutte le finestre partono dalla mezzanotte LOCALE del giorno scelto e
+  // vengono convertite in UTC, perche' i timestamp su Supabase sono in UTC.
   function getRangeGrafico() {
-    const giorno = new Date(filtroData)
-    const dataFineGiorno = filtroData + 'T23:59:59.999Z'
+    const giorno = giornoLocale(filtroData)
+    const fine = fineGiorno(filtroData)
 
-    if (periodoGrafico === 'giorno') {
-      return { inizio: filtroData + 'T00:00:00.000Z', fine: dataFineGiorno }
-    }
     if (periodoGrafico === 'settimana') {
       const inizio = new Date(giorno)
       inizio.setDate(giorno.getDate() - 6)
-      return { inizio: inizio.toISOString().split('T')[0] + 'T00:00:00.000Z', fine: dataFineGiorno }
+      return { inizio: inizioGiorno(dataLocale(inizio)), fine }
     }
     if (periodoGrafico === 'mese') {
       const inizio = new Date(giorno.getFullYear(), giorno.getMonth(), 1)
-      return { inizio: inizio.toISOString().split('T')[0] + 'T00:00:00.000Z', fine: dataFineGiorno }
+      return { inizio: inizioGiorno(dataLocale(inizio)), fine }
     }
     if (periodoGrafico === 'anno') {
       const inizio = new Date(giorno.getFullYear(), 0, 1)
-      return { inizio: inizio.toISOString().split('T')[0] + 'T00:00:00.000Z', fine: dataFineGiorno }
+      return { inizio: inizioGiorno(dataLocale(inizio)), fine }
     }
-    return { inizio: filtroData + 'T00:00:00.000Z', fine: dataFineGiorno }
+    // 'giorno' e qualunque altro caso
+    return { inizio: inizioGiorno(filtroData), fine }
   }
 
   async function caricaDati() {
     setLoadingDati(true)
-    const dataInizio = filtroData + 'T00:00:00.000Z'
-    const dataFine = filtroData + 'T23:59:59.999Z'
+    const dataInizio = inizioGiorno(filtroData)
+    const dataFine = fineGiorno(filtroData)
     const rangeGrafico = getRangeGrafico()
 
     const [{ data: sc }, { data: tav }, { data: scGraf }] = await Promise.all([
@@ -164,16 +165,18 @@ export default function DashboardPage() {
     }
     if (periodoGrafico === 'settimana') {
       return Array.from({ length: 7 }, (_, i) => {
-        const giorno = new Date(filtroData)
+        const giorno = giornoLocale(filtroData)
         giorno.setDate(giorno.getDate() - 6 + i)
-        const giornoStr = giorno.toISOString().split('T')[0]
-        const sc = validi.filter(s => s.timestamp_emissione.startsWith(giornoStr))
+        const giornoStr = dataLocale(giorno)
+        // Confronto fra date locali: startsWith sul timestamp avrebbe
+        // confrontato una data locale con una stringa UTC.
+        const sc = validi.filter(s => dataLocale(new Date(s.timestamp_emissione)) === giornoStr)
         const label = giorno.toLocaleDateString('it-IT', { weekday: 'short' })
         return { label, totale: sc.reduce((sum, s) => sum + s.totale, 0), count: sc.length }
       })
     }
     if (periodoGrafico === 'mese') {
-      const giorno = new Date(filtroData)
+      const giorno = giornoLocale(filtroData)
       const giorniNelMese = new Date(giorno.getFullYear(), giorno.getMonth() + 1, 0).getDate()
       return Array.from({ length: giorniNelMese }, (_, i) => {
         const g = i + 1

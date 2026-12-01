@@ -5,6 +5,7 @@ import { getNegozio, getContatori } from '@/lib/storage'
 import { sincronizzaNegozioLocale } from '@/lib/supabase-db'
 import { getStoricoDb, getScontriniPeriodoDb, salvaChiusuraDb, getChiusureDb, getFattureDb, getImpostazioniDb, creaNotaCreditoDb } from '@/lib/supabase-db'
 import { useNegozioId } from '@/hooks/useNegozioId'
+import { oggiLocale } from '@/lib/data-locale'
 import styles from '@/styles/Storico.module.css'
 import { useSbloccoAnnullati } from '@/components/SbloccoAnnullati'
 import { totaliPerIva, riepilogoIvaMensile } from '@/lib/iva'
@@ -30,7 +31,7 @@ export default function StoricoPage() {
   const [ricercaFat, setRicercaFat] = useState('')
   const [filtroTipoFat, setFiltroTipoFat] = useState('tutte')
   const [ricerca, setRicerca] = useState('')
-  const [filtroData, setFiltroData] = useState(new Date().toISOString().split('T')[0])
+  const [filtroData, setFiltroData] = useState(oggiLocale())
   const [filtroMetodo, setFiltroMetodo] = useState('tutti')
   const [selected, setSelected] = useState(null)
   const [tab, setTab] = useState('scontrini')
