@@ -104,7 +104,11 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
             const ndoc = String(dati.numeroDocumento).padStart(4, '0')
             cmd = `"${nazz}-${ndoc}"52F`
           } else {
-            cmd = `docannullo mat='${dati.matricola}', nazz=${dati.numeroAzzeramento}, ndoc=${dati.numeroDocumento}, data=${dati.data}`
+            // Nomi degli operandi dal manuale Ditron, pag. 20. Quelli di prima
+            // (mat/nazz/ndoc/data) la cassa non li riconosceva: ecco perche'
+            // l'annullo non partiva. AUTOMATICO fa ritrovare il documento nel
+            // DGFE e annullare senza ripetere le righe di vendita.
+            cmd = `docannullo numsco=${String(dati.numeroDocumento).padStart(4, '0')}, znumber=${String(dati.numeroAzzeramento).padStart(4, '0')}, datasco=${dati.data}, matr='${dati.matricola}', automatico`
           }
         } else if (azione === 'ristampa') {
           if (rtConfig.marca === '3i') {

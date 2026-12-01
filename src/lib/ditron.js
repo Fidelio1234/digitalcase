@@ -67,7 +67,12 @@ export function buildScontrino(righe, metodo, totale, resto = 0, contatto = null
    * @param {string} data - data scontrino formato 'DDMMYY'
    */
   export function buildAnnullo(matricola, numeroAzzeramento, numeroDocumento, data) {
-    return `docannullo mat='${matricola}', nazz=${numeroAzzeramento}, ndoc=${numeroDocumento}, data=${data}`
+    // Manuale Ditron pag. 20: MATR, ZNUMBER, NUMSCO, DATASCO (non
+    // mat/nazz/ndoc/data). AUTOMATICO annulla leggendo il DGFE, senza
+    // dover ripetere le righe di vendita.
+    const nazz = String(numeroAzzeramento).padStart(4, '0')
+    const ndoc = String(numeroDocumento).padStart(4, '0')
+    return `docannullo numsco=${ndoc}, znumber=${nazz}, datasco=${data}, matr='${matricola}', automatico`
   }
   
   /**

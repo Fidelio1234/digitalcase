@@ -149,6 +149,18 @@ async function inviaTCP(ip, porta, dati) {
   })
 }
 
+// Decide che fare quando il collegamento si chiude.
+// Una cassa che non risponde NON e' una cassa che ha stampato: prima qui
+// c'era `risposta || 'OK'`, e il silenzio diventava una conferma.
+// Le 3i pero' chiudono spesso senza rispondere, ed e' il loro modo normale
+// di funzionare: per quelle si tiene il vecchio comportamento.
+function concludi(resolve, reject, risposta, marca) {
+  if (risposta) return resolve(risposta)
+  if (marca === '3i') return resolve('OK')
+  console.warn('Ditron: la cassa ha chiuso senza rispondere al comando')
+  reject(new Error('La cassa non risponde: comando inviato, nessuna risposta'))
+}
+
 async function inviaTCPRTRaw(ip, porta, comando, marca) {
   return new Promise((resolve, reject) => {
     const client = new net.Socket()
@@ -166,13 +178,13 @@ async function inviaTCPRTRaw(ip, porta, comando, marca) {
       client.write(comando + terminatore)
     })
     client.on('data', d => risposta += d.toString())
-    client.on('end', () => { client.destroy(); resolve(risposta || 'OK') })
-    client.on('close', () => { client.destroy(); resolve(risposta || 'OK') })
+    client.on('end', () => { client.destroy(); concludi(resolve, reject, risposta, marca) })
+    client.on('close', () => { client.destroy(); concludi(resolve, reject, risposta, marca) })
     client.on('timeout', () => { client.destroy(); reject(new Error('Timeout cassa')) })
     client.on('error', err => {
       client.destroy()
       if (attesaConnessione) clearTimeout(attesaConnessione)
-      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') resolve(risposta || 'OK')
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') concludi(resolve, reject, risposta, marca)
       else if (marca === '3i' && !connesso && ['EHOSTDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNREFUSED', 'ETIMEDOUT'].includes(err.code)) reject(new Error('Cassa non raggiungibile'))
       else reject(err)
     })
@@ -360,7 +372,7 @@ const server = http.createServer(async (req, res) => {
                   res.end(JSON.stringify({ ok: true, risposta }))
                   return
                 } else {
-                  comando = `docannullo mat='${dati.matricola}', nazz=${dati.numeroAzzeramento}, ndoc=${dati.numeroDocumento}, data=${dati.data}`
+                  comando = `docannullo numsco=${String(dati.numeroDocumento).padStart(4, '0')}, znumber=${String(dati.numeroAzzeramento).padStart(4, '0')}, datasco=${dati.data}, matr='${dati.matricola}', automatico`
                 }
                 break
               }

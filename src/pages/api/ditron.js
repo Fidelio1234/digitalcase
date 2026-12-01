@@ -181,6 +181,18 @@ export default async function handler(req, res) {
 
 const net = require('net')
 
+// Decide che fare quando il collegamento si chiude.
+// Una cassa che non risponde NON e' una cassa che ha stampato: prima qui
+// c'era `risposta || 'OK'`, e il silenzio diventava una conferma.
+// Le 3i pero' chiudono spesso senza rispondere, ed e' il loro modo normale
+// di funzionare: per quelle si tiene il vecchio comportamento.
+function concludi(resolve, reject, risposta, marca) {
+  if (risposta) return resolve(risposta)
+  if (marca === '3i') return resolve('OK')
+  console.warn('Ditron: la cassa ha chiuso senza rispondere al comando')
+  reject(new Error('La cassa non risponde: comando inviato, nessuna risposta'))
+}
+
 async function inviaTCP3i(ip, porta, comandi) {
   let rispostaFinale = ''
   for (const cmd of comandi) {
@@ -219,12 +231,12 @@ async function inviaTCPDitron(ip, porta, righe) {
       }
     })
     client.on('data', d => risposta += d.toString())
-    client.on('end', () => { client.destroy(); resolve(risposta || 'OK') })
-    client.on('close', () => { client.destroy(); resolve(risposta || 'OK') })
+    client.on('end', () => { client.destroy(); concludi(resolve, reject, risposta, 'ditron') })
+    client.on('close', () => { client.destroy(); concludi(resolve, reject, risposta, 'ditron') })
     client.on('timeout', () => { client.destroy(); reject(new Error('Timeout cassa')) })
     client.on('error', err => {
       client.destroy()
-      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') resolve(risposta || 'OK')
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') concludi(resolve, reject, risposta, 'ditron')
       else reject(err)
     })
     setTimeout(() => { if (risposta) { client.destroy(); resolve(risposta) } }, 5000)
@@ -248,14 +260,14 @@ async function inviaTCP(ip, porta, comando, marca = 'ditron') {
       client.write(comando + terminatore)
     })
     client.on('data', (data) => { risposta += data.toString() })
-    client.on('end', () => { client.destroy(); resolve(risposta || 'OK') })
-    client.on('close', () => { client.destroy(); resolve(risposta || 'OK') })
+    client.on('end', () => { client.destroy(); concludi(resolve, reject, risposta, marca) })
+    client.on('close', () => { client.destroy(); concludi(resolve, reject, risposta, marca) })
     client.on('timeout', () => { client.destroy(); reject(new Error('Timeout cassa')) })
     client.on('error', (err) => {
       client.destroy()
       if (attesaConnessione) clearTimeout(attesaConnessione)
       if (err.code === 'ECONNRESET' || err.code === 'EPIPE') {
-        resolve(risposta || 'OK')
+        concludi(resolve, reject, risposta, marca)
       } else if (marca === '3i' && !connesso && ['EHOSTDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNREFUSED', 'ETIMEDOUT'].includes(err.code)) {
         reject(new Error('Cassa non raggiungibile'))
       } else {
@@ -314,7 +326,9 @@ export default async function handler(req, res) {
           const ndoc = String(dati.numeroDocumento).padStart(4, '0')
           comando = `"${nazz}-${ndoc}"52F`
         } else {
-          comando = `docannullo mat='${dati.matricola}', nazz=${dati.numeroAzzeramento}, ndoc=${dati.numeroDocumento}, data=${dati.data}`
+          // Operandi dal manuale Ditron pag. 20; AUTOMATICO chiude il
+          // documento da solo leggendo il DGFE
+          comando = `docannullo numsco=${String(dati.numeroDocumento).padStart(4, '0')}, znumber=${String(dati.numeroAzzeramento).padStart(4, '0')}, datasco=${dati.data}, matr='${dati.matricola}', automatico`
         }
         break
       case 'ristampa':
