@@ -24,7 +24,14 @@ const SUPABASE_URL = env.NEXT_PUBLIC_SUPABASE_URL
 const SUPABASE_KEY = env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const NEGOZIO_ID = env.NEXT_PUBLIC_NEGOZIO_ID
 const STAMPANTE_SERVICE = 'http://127.0.0.1:3002'
-const POLL_INTERVAL = 2000
+// Ogni quanto si chiede a Supabase se c'e' una comanda da stampare.
+// A 2 secondi erano 43.200 interrogazioni al giorno per ogni installazione,
+// il 66% del traffico dell'intero progetto (controllo dell'1/12/2026).
+// A 5 secondi sono 17.280. In cucina la differenza non si vede: nel caso
+// peggiore la comanda esce 3 secondi dopo, e la cassa aspetta comunque 14
+// secondi prima di dichiarare la stampa fallita.
+// Regolabile da .env.local con POLL_INTERVAL (millisecondi), mai sotto 2000.
+const POLL_INTERVAL = Math.max(2000, parseInt(env.POLL_INTERVAL, 10) || 5000)
 // Oltre questo tempo una richiesta non e' lenta: e' morta (connessione aperta su un
 // router impallato). Meglio fallire e ritentare al giro dopo che restare appesi.
 const TIMEOUT_RETE = 15000
