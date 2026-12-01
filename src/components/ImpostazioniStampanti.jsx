@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useNegozioId } from '@/hooks/useNegozioId'
+import { ponteDisponibile, stampaConPonte } from '@/lib/pontert'
 
 const GRUPPI_DEFAULT = [
   { id: 'tutto', label: 'Tutto' },
@@ -49,8 +50,39 @@ export default function ImpostazioniStampanti({ reparti, showToast }) {
     salva(stampanti.filter(s => s.id !== id))
   }
 
+  // Documento di prova in ESC/POS. Le tre righe servono a capire, guardando
+  // la carta: se la stampante e' raggiungibile, se i byte di controllo
+  // passano, se le accentate escono giuste.
+  function documentoDiProva() {
+    const ESC = '\x1B', GS = '\x1D'
+    const ora = new Date().toLocaleTimeString('it-IT')
+    return ESC + '@'                       // azzera la stampante
+      + ESC + '\x61\x01'                   // centrato
+      + 'PROVA DI STAMPA\n'
+      + ESC + '\x61\x00'                   // a sinistra
+      + '--------------------------------\n'
+      + '1) riga normale\n'
+      + '2) ' + ESC + '\x45\x01' + 'RIGA IN GRASSETTO' + ESC + '\x45\x00' + '\n'
+      + '3) accenti: perch\u00e9 citt\u00e0 per\u00f2\n'
+      // L'euro e' a parte: in ISO-8859-1 non esiste, quindi se esce storto
+      // non e' un difetto del ponte ma della codepage della stampante.
+      + '   \u00e8 \u00e9 \u00e0 \u00f2 \u00f9 | euro: \u20ac\n'
+      + '--------------------------------\n'
+      + 'dal ponte Android \u00b7 ' + ora + '\n'
+      + '\n\n\n'
+      + GS + 'V\x00'                       // taglio (ignorato se non c'e')
+  }
+
   async function testa(s) {
-    showToast('⏳ Test in corso...')
+    showToast('\u23f3 Test in corso...')
+
+    // Dentro l'app: si passa dal ponte nativo, perche' l'API su Vercel non
+    // puo' raggiungere una stampante della rete locale.
+    if (ponteDisponibile()) {
+      const r = await stampaConPonte({ ip: s.ip, porta: s.porta, documento: documentoDiProva() })
+      showToast(r.ok ? '\u2713 Inviato alla stampante \u2014 controlla la carta' : '\u26a0 ' + r.error)
+      return
+    }
     const res = await fetch('/api/stampa-comanda', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

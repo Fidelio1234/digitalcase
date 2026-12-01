@@ -37,6 +37,42 @@ export function comandiPerAzione(azione, dati) {
   return null
 }
 
+/**
+ * Manda un documento gia' pronto a una stampante di rete (ESC/POS sulla 9100).
+ *
+ * Diverso dalle casse per due motivi:
+ *  - non c'e' nessun comando da tradurre: il documento arriva gia' fatto;
+ *  - la stampante NON risponde, quindi si passa attendi=false. Aspettando si
+ *    prenderebbe un timeout di 3 secondi su ogni stampa, e una stampa
+ *    riuscita verrebbe segnalata come fallita.
+ *
+ * Il ponte scrive i byte in ISO-8859-1: un byte per carattere, quindi gli
+ * ESC passano interi e le accentate restano singole.
+ */
+export function stampaConPonte({ ip, porta = 9100, documento, timeout = 8000 }) {
+  preparaRicevitore()
+  if (!ponteDisponibile()) {
+    return Promise.resolve({ ok: false, error: 'Il ponte di stampa esiste solo dentro l\u2019app' })
+  }
+  if (!ip) return Promise.resolve({ ok: false, error: 'Indirizzo della stampante non configurato' })
+  if (!documento) return Promise.resolve({ ok: false, error: 'Niente da stampare' })
+
+  return new Promise(risolvi => {
+    const id = 'st' + (++contatore) + '-' + Date.now()
+    const scadenza = setTimeout(() => {
+      if (attese.has(id)) { attese.delete(id); risolvi({ ok: false, error: 'La stampante non ha confermato' }) }
+    }, timeout)
+    attese.set(id, esito => { clearTimeout(scadenza); risolvi(esito) })
+    try {
+      window.DigitalCaseRT.invia(id, ip, parseInt(porta, 10) || 9100, JSON.stringify([documento]), false)
+    } catch (e) {
+      clearTimeout(scadenza)
+      attese.delete(id)
+      risolvi({ ok: false, error: e.message || 'Canale di stampa non disponibile' })
+    }
+  })
+}
+
 export function inviaConPonte({ marca, ip, porta, azione, dati, attendi = true, timeout = 20000 }) {
   preparaRicevitore()
 
