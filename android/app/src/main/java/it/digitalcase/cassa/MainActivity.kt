@@ -15,9 +15,12 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.net.URL
 import kotlin.concurrent.thread
 
 /**
@@ -195,7 +198,7 @@ class MainActivity : AppCompatActivity() {
     inner class PonteRT {
 
         @JavascriptInterface
-        fun versione(): Int = 1
+        fun versione(): Int = 2   // 2 = sa parlare anche con le RCH
 
         /**
          * @param id          identificativo della richiesta, torna indietro con la risposta
@@ -225,6 +228,125 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { if (::web.isInitialized) web.evaluateJavascript(js, null) }
             }
         }
+
+        /**
+         * Una richiesta HTTP fatta da qui invece che dalla pagina.
+         *
+         * Il web service delle casse RCH sta su http:// dentro la rete del
+         * negozio, e il programma gira su https: il browser blocca quella
+         * chiamata come contenuto misto. Da Kotlin il blocco non c'e', e cosi'
+         * non serve permettere il contenuto misto nella WebView, che lo
+         * permetterebbe per tutto il programma.
+         *
+         * @param url  indirizzo completo, p.es. http://192.168.1.50:80/service.cgi
+         * @param tipo valore di Content-Type; vuoto significa text/xml
+         */
+        @JavascriptInterface
+        fun http(id: String, url: String, corpo: String, tipo: String) {
+            thread {
+                val esito = JSONObject().put("id", id)
+                var c: HttpURLConnection? = null
+                try {
+                    c = (URL(url).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = TIMEOUT
+                        readTimeout = TIMEOUT_HTTP
+                        doOutput = true
+                        setRequestProperty(
+                            "Content-Type",
+                            if (tipo.isEmpty()) "text/xml" else tipo
+                        )
+                    }
+                    c.outputStream.use { it.write(corpo.toByteArray(Charsets.ISO_8859_1)) }
+                    val stato = c.responseCode
+                    val riuscita = stato in 200..299
+                    val flusso = if (riuscita) c.inputStream else c.errorStream
+                    val testo = flusso?.bufferedReader(Charsets.ISO_8859_1)
+                        ?.use { it.readText() } ?: ""
+                    esito.put("ok", riuscita).put("stato", stato).put("risposta", testo)
+                    if (!riuscita) esito.put("errore", "La cassa risponde HTTP " + stato)
+                } catch (e: Exception) {
+                    esito.put("ok", false).put("errore", e.message ?: e.toString())
+                } finally {
+                    runCatching { c?.disconnect() }
+                }
+                rimanda(esito)
+            }
+        }
+
+        /**
+         * Il protocollo a pacchetti delle casse RCH, su una porta TCP.
+         *
+         * Tre differenze dalle 3i, tutte necessarie:
+         *  - UNA sola connessione per tutta la lista: il documento fiscale
+         *    resta aperto fra una vendita e la chiusura, e se la connessione
+         *    cade a meta' lo scontrino si spezza;
+         *  - i pacchetti si scrivono come arrivano, senza aggiungere il CR:
+         *    arrivano completi dal programma, STX ed ETX compresi;
+         *  - la risposta finisce con ETX, non con "@@".
+         *
+         * Qui non si costruisce niente e non si calcola nessun checksum: i
+         * pacchetti li prepara il programma, cosi' una correzione al protocollo
+         * non costringe a rifare l'APK.
+         *
+         * @param pacchettiJson lista di pacchetti gia' completi
+         */
+        @JavascriptInterface
+        fun inviaRch(id: String, ip: String, porta: Int, pacchettiJson: String) {
+            thread {
+                val esito = JSONObject().put("id", id)
+                val socket = Socket()
+                try {
+                    val lista = JSONArray(pacchettiJson)
+                    socket.connect(InetSocketAddress(ip, porta), TIMEOUT)
+                    socket.soTimeout = TIMEOUT_RCH
+                    val out = socket.getOutputStream()
+                    val ingresso = socket.getInputStream()
+                    val risposte = JSONArray()
+                    for (i in 0 until lista.length()) {
+                        out.write(lista.getString(i).toByteArray(Charsets.ISO_8859_1))
+                        out.flush()
+                        risposte.put(leggiFinoAEtx(ingresso))
+                    }
+                    esito.put("ok", true).put("risposte", risposte)
+                } catch (e: Exception) {
+                    esito.put("ok", false).put("errore", e.message ?: e.toString())
+                } finally {
+                    runCatching { socket.close() }
+                }
+                rimanda(esito)
+            }
+        }
+    }
+
+    /** Riporta l'esito al programma, sul filo dell'interfaccia. */
+    private fun rimanda(esito: JSONObject) {
+        val js = "window.__digitalcaseRTesito && window.__digitalcaseRTesito(" +
+            JSONObject.quote(esito.toString()) + ")"
+        runOnUiThread { if (::web.isInitialized) web.evaluateJavascript(js, null) }
+    }
+
+    /**
+     * Legge un pacchetto RCH: byte per byte fino a ETX (03h).
+     *
+     * Si ferma anche su NACK (15h), che la cassa manda da solo quando il
+     * checksum non le torna, e sul timeout, tenendo cio' che e' arrivato:
+     * meglio una risposta incompleta che il programma riconosce come tale,
+     * che restare appesi.
+     */
+    private fun leggiFinoAEtx(ingresso: InputStream): String {
+        val letto = StringBuilder()
+        try {
+            while (true) {
+                val b = ingresso.read()
+                if (b < 0) break
+                letto.append(Char(b))
+                if (b == 0x03 || b == 0x15) break
+            }
+        } catch (e: SocketTimeoutException) {
+            // La cassa ha smesso di parlare: si tiene quello che e' arrivato.
+        }
+        return letto.toString()
     }
 
     /** Come inviaTCP3iRaw in service.js: comando + CR, timeout 3 s, si tiene cio' che arriva. */
@@ -258,5 +380,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TIMEOUT = 3000
+        /** Il web service puo' stampare prima di rispondere: serve respiro. */
+        private const val TIMEOUT_HTTP = 15000
+        /** Un comando RCH che stampa e taglia puo' prendersi qualche secondo. */
+        private const val TIMEOUT_RCH = 5000
     }
 }
