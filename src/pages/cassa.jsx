@@ -423,6 +423,18 @@ export default function CassaPage() {
     return false
   }
 
+  // ── Il lettore non deve aprire i download di Chrome ───────────────────
+  // Rete di sicurezza per il LF che il lettore manda dopo il codice: se
+  // arriva quando il campo non ha il fuoco, Chrome lo interpreta come
+  // Ctrl+J. Qui dentro quella scorciatoia non serve a nessuno.
+  useEffect(() => {
+    const blocca = e => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) e.preventDefault()
+    }
+    window.addEventListener('keydown', blocca)
+    return () => window.removeEventListener('keydown', blocca)
+  }, [])
+
   // ── Avviso mezzanotte ──────────────────────────────────────────────────
   useEffect(() => {
     const check = () => {
@@ -1418,8 +1430,14 @@ export default function CassaPage() {
                     if (e.key === 'Enter') {
                       const val = barcodeVal.trim()
                       if (val.length > 0) {
+                        // Il lettore manda il codice seguito da CR e LF. Il CR arriva
+                        // qui, la riga si aggiunge e la pagina si ridisegna: se il campo
+                        // perde il fuoco, il LF che segue finisce a Chrome, che lo legge
+                        // come Ctrl+J e apre i download (visto da Tiffany il 3/12/2026).
+                        const campo = e.currentTarget
                         cercaProdottoBarcode(val)
                         setBarcodeVal('')
+                        requestAnimationFrame(() => { try { campo.focus() } catch (err) {} })
                       }
                     }
                   }}
