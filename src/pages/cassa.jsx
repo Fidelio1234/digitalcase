@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useNegozio } from '@/context/NegozioContext'
 import PannelloRT from '@/components/PannelloRT'
 import { totaliPerIva } from '@/lib/iva'
+import { ascoltaLettore } from '@/lib/lettore-barcode'
 import { nuovoIdScontrino, accodaScontrino, contaCoda, esitoInCoda, togliDallaCoda, sincronizzaCoda, attendiMax } from '@/lib/coda-scontrini'
 import { soloAscii } from '@/lib/preconto-rt'
 import { salvaScontrinoDb, chiudiTavoloDb, scalaRigheTavoloDb, registraQuotaRomanaDb, salvaStoricoTavolo, getImpostazioniDb, aggiornaGiacenza, salvaAnnulloDb } from '@/lib/supabase-db'
@@ -145,6 +146,26 @@ export default function CassaPage() {
     }
     console.warn('Barcode non trovato:', barcode)
   }
+
+  // ── Il lettore di codici a barre, ascoltato da tutta la pagina ────────
+  // Cosi' non serve che il cursore stia nel campo: su un touch dare il
+  // fuoco a un campo apre la tastiera di sistema, e appena il fuoco se ne
+  // va il LF del lettore finisce al browser come Ctrl+J.
+  // Il riferimento tiene sempre la versione aggiornata della ricerca,
+  // cosi' l'ascoltatore si registra una volta sola e non lavora mai su
+  // reparti vecchi.
+  const cercaBarcodeRef = useRef(cercaProdottoBarcode)
+  cercaBarcodeRef.current = cercaProdottoBarcode
+  const pulisciImportoRef = useRef(pressClear)
+  pulisciImportoRef.current = pressClear
+
+  useEffect(() => ascoltaLettore(codice => {
+    // Il display dell'importo ascolta la tastiera anche lui, e le prime
+    // due cifre del codice ci sono finite dentro prima che la sequenza
+    // fosse riconoscibile come lettore: si tolgono.
+    pulisciImportoRef.current()
+    cercaBarcodeRef.current(codice)
+  }), [])
 
   useEffect(() => {
     if (!user && !loading) router.replace('/login')
@@ -422,18 +443,6 @@ export default function CassaPage() {
     segnalaProblemaStampa({ esito: incerto ? 'cassa_non_risponde' : 'non_emesso', tipoRt, ...dati, dettaglio: msg })
     return false
   }
-
-  // ── Il lettore non deve aprire i download di Chrome ───────────────────
-  // Rete di sicurezza per il LF che il lettore manda dopo il codice: se
-  // arriva quando il campo non ha il fuoco, Chrome lo interpreta come
-  // Ctrl+J. Qui dentro quella scorciatoia non serve a nessuno.
-  useEffect(() => {
-    const blocca = e => {
-      if ((e.ctrlKey || e.metaKey) && (e.key === 'j' || e.key === 'J')) e.preventDefault()
-    }
-    window.addEventListener('keydown', blocca)
-    return () => window.removeEventListener('keydown', blocca)
-  }, [])
 
   // ── Avviso mezzanotte ──────────────────────────────────────────────────
   useEffect(() => {
@@ -1430,14 +1439,8 @@ export default function CassaPage() {
                     if (e.key === 'Enter') {
                       const val = barcodeVal.trim()
                       if (val.length > 0) {
-                        // Il lettore manda il codice seguito da CR e LF. Il CR arriva
-                        // qui, la riga si aggiunge e la pagina si ridisegna: se il campo
-                        // perde il fuoco, il LF che segue finisce a Chrome, che lo legge
-                        // come Ctrl+J e apre i download (visto da Tiffany il 3/12/2026).
-                        const campo = e.currentTarget
                         cercaProdottoBarcode(val)
                         setBarcodeVal('')
-                        requestAnimationFrame(() => { try { campo.focus() } catch (err) {} })
                       }
                     }
                   }}
