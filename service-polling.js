@@ -32,6 +32,18 @@ const STAMPANTE_SERVICE = 'http://127.0.0.1:3002'
 // secondi prima di dichiarare la stampa fallita.
 // Regolabile da .env.local con POLL_INTERVAL (millisecondi), mai sotto 2000.
 const POLL_INTERVAL = Math.max(2000, parseInt(env.POLL_INTERVAL, 10) || 5000)
+
+// Per quanto tempo si insiste su una comanda che non si riesce a stampare.
+// Due minuti sono il tempo di rimettere la carta o riaccendere la stampante.
+// Oltre, insistere non serve: la cassa ha gia' avvisato chi ha mandato la
+// comanda, e una comanda che uscisse mezz'ora dopo confonderebbe la cucina,
+// che nel frattempo si e' organizzata altrimenti. Si conta il TEMPO e non i
+// tentativi, cosi' il comportamento non cambia se si cambia POLL_INTERVAL.
+const ABBANDONA_DOPO = Math.max(30000, parseInt(env.ABBANDONA_DOPO, 10) || 120000)
+
+// Da quando ogni comanda sta fallendo. La chiave e' l'id della comanda,
+// cosi' una comanda nuova riparte da zero anche sullo stesso tavolo.
+const fallisceDa = new Map()
 // Oltre questo tempo una richiesta non e' lenta: e' morta (connessione aperta su un
 // router impallato). Meglio fallire e ritentare al giro dopo che restare appesi.
 const TIMEOUT_RETE = 15000
@@ -250,12 +262,40 @@ async function poll() {
           { comanda_pending: null }
         )
 
+        fallisceDa.delete(pending.id || `tavolo-${tavolo.numero}`)
         console.log(`✓ Comanda Tavolo ${tavolo.numero} stampata e rimossa`)
       } catch (errTavolo) {
         // Errore isolato: non blocca gli altri tavoli in questo ciclo.
-        // comanda_pending NON viene toccato → ritentativo automatico al prossimo poll.
-        console.error(`✗ Stampa Tavolo ${tavolo.numero} fallita, verrà ritentata: ${errTavolo.message || '(nessun messaggio)'} | ${errTavolo.name} ${errTavolo.code || ''}`)
-if (errTavolo.errors) errTavolo.errors.forEach(e => console.error('   ↳', e.code, e.message))
+        const chiave = pending.id || `tavolo-${tavolo.numero}`
+        const da = fallisceDa.get(chiave) || Date.now()
+        fallisceDa.set(chiave, da)
+        const insisteDa = Date.now() - da
+        const motivo = `${errTavolo.message || '(nessun messaggio)'} | ${errTavolo.name} ${errTavolo.code || ''}`
+
+        if (insisteDa >= ABBANDONA_DOPO) {
+          // Si rinuncia: la comanda esce dalla coda, altrimenti il servizio
+          // resterebbe a ritentarla finche' qualcuno non se ne accorge.
+          console.error(`✗✗ Comanda Tavolo ${tavolo.numero} ABBANDONATA dopo ${Math.round(insisteDa/1000)}s di tentativi falliti.`)
+          console.error(`   Ultimo errore: ${motivo}`)
+          console.error(`   La stampante non risponde: controllare che sia accesa, collegata e con la carta.`)
+          try {
+            const filtroAbb = pending.id ? `&comanda_pending->>id=eq.${pending.id}` : ''
+            await httpPatch(
+              `${SUPABASE_URL}/rest/v1/tavoli?negozio_id=eq.${NEGOZIO_ID}&numero=eq.${tavolo.numero}${filtroAbb}`,
+              { comanda_pending: null }
+            )
+            fallisceDa.delete(chiave)
+          } catch (errPulizia) {
+            // Se nemmeno la pulizia riesce, si riproverà al giro dopo: meglio
+            // ritentare ancora un po' che lasciare la coda in uno stato incerto.
+            console.error(`   (non sono riuscito a toglierla dalla coda: ${errPulizia.message})`)
+          }
+        } else {
+          // comanda_pending NON viene toccato → ritentativo automatico al prossimo poll.
+          const restano = Math.round((ABBANDONA_DOPO - insisteDa) / 1000)
+          console.error(`✗ Stampa Tavolo ${tavolo.numero} fallita, riprovo ancora per ${restano}s: ${motivo}`)
+          if (errTavolo.errors) errTavolo.errors.forEach(e => console.error('   ↳', e.code, e.message))
+        }
       }
     }
   } catch(e) {
