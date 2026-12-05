@@ -23,8 +23,19 @@
 /** Oltre questa pausa fra due tasti non e' piu' un lettore, e' una persona. */
 const PAUSA_MAX = 50
 
-/** Sotto questa lunghezza non e' un codice a barre: EAN8 ne ha gia' otto. */
-const MIN_CARATTERI = 6
+/**
+ * Lunghezza minima per accettare un codice.
+ *
+ * Era 6, "perche' un EAN8 ne ha gia' otto": sbagliato. I codici interni che i
+ * negozi stampano da soli sono spesso corti — Tiffany ne ha da quattro cifre,
+ * tipo 0001 — e venivano buttati via in silenzio, senza nemmeno un avviso.
+ *
+ * Abbassarla non toglie sicurezza: a tenere lontani i falsi allarmi non e'
+ * questa soglia ma la VELOCITA', meno di 50 ms fra un tasto e l'altro, che un
+ * dito umano non raggiunge. Al massimo, un codice inesistente non viene
+ * trovato e l'operatore se ne accorge subito.
+ */
+const MIN_CARATTERI = 3
 
 /**
  * Da quanti caratteri in fila si e' certi che sia un lettore e non un dito.
