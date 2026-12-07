@@ -54,6 +54,104 @@ export function comandiPerAzione(azione, dati) {
  * Il ponte scrive i byte in ISO-8859-1: un byte per carattere, quindi gli
  * ESC passano interi e le accentate restano singole.
  */
+// ═══════════════════════ Le casse Ditron ═══════════════════════
+
+// Che cosa sa fare l'app installata su questo tablet. 1 = le prime versioni,
+// 2 = sa parlare con le RCH, 3 = sa fare invii TCP generici (serve per le Ditron).
+// L'app sui tablet si aggiorna di rado, il programma a ogni pubblicazione:
+// e' il programma che deve adattarsi, non il contrario.
+export function versionePonte() {
+  try { return Number(window.DigitalCaseRT?.versione?.() || 1) } catch (e) { return 1 }
+}
+
+// Da azione a comando della Ditron: gli stessi che compone service.js sul PC.
+// Lo scontrino e' UN comando solo con le righe separate da a capo, come fa
+// service.js con lines.join('\n'): la cassa lo vuole in un pezzo solo.
+export function comandiPerDitron(azione, dati = {}) {
+  if (dati?.cmd) return dati.cmd
+  switch (azione) {
+    case 'ping': return 'report num=0'
+    case 'lettura_x': return 'report num=2'
+    case 'chiusura_fiscale': return `azzgio tipo=${dati.tipo || 1}`
+    case 'annullo':
+      return `docannullo numsco=${String(dati.numeroDocumento).padStart(4, '0')}, ` +
+             `znumber=${String(dati.numeroAzzeramento).padStart(4, '0')}, ` +
+             `datasco=${dati.data}, matr='${dati.matricola}', automatico`
+    case 'ristampa':
+      return `dgfe tipo=160, datada=${dati.dataInizio}, dataa=${dati.dataFine}, ` +
+             `nda=${dati.dalNumero}, na=${dati.alNumero}`
+    case 'scontrino': {
+      const righe = []
+      // Solo codice fiscale o partita IVA: chi chiama ha gia' filtrato.
+      if (dati.contatto) righe.push(`cfis cf='${dati.contatto}'`)
+      for (const r of (dati.righe || [])) {
+        const rep = r.numeroRepartoRt || 1
+        const prezzo = (r.importo / 100).toFixed(2)
+        const qty = r.quantita || 1
+        const des = (r.nome || '').substring(0, 24).replace(/'/g, ' ')
+        righe.push(qty > 1
+          ? `vend rep=${rep}, pre=${prezzo}, qty=${qty}, des='${des}'`
+          : `vend rep=${rep}, pre=${prezzo}, des='${des}'`)
+      }
+      const tot = (dati.totale / 100).toFixed(2)
+      righe.push(dati.metodo === 'contanti' ? `chius t=1, imp=${tot}` : `chius t=5, imp=${tot}`)
+      return righe.join('\n')
+    }
+    default: return null
+  }
+}
+
+/**
+ * Manda un comando a una cassa Ditron attraverso il canale dell'app.
+ *
+ * Differenze dalle 3i, tutte decise qui e non dentro l'app:
+ * - il comando finisce con CR+LF invece del solo CR;
+ * - la Ditron non manda "@@" a fine risposta, quindi non c'e' niente da
+ *   aspettare: si legge finche' parla e si chiude mezzo secondo dopo l'ultima
+ *   parola (altrimenti si starebbe fermi fino al timeout a ogni scontrino);
+ * - la porta di base e' la 1471.
+ *
+ * Se la risposta contiene una parola d'errore se ne accorge gia' chi chiama
+ * (esitoStampaGenerico in cassa.jsx): qui non si giudica.
+ */
+export function inviaDitronConPonte({ ip, porta, azione, dati, timeout = 20000 }) {
+  preparaRicevitore()
+
+  if (!ip) return Promise.resolve({ ok: false, error: 'Indirizzo della cassa non configurato' })
+  if (versionePonte() < 3) {
+    return Promise.resolve({ ok: false, error: 'Per le casse Ditron serve una versione piu’ recente dell’app' })
+  }
+  const comando = comandiPerDitron(azione, dati)
+  if (!comando) return Promise.resolve({ ok: false, error: 'Comando non gestito nell’app: ' + azione })
+
+  return new Promise(risolvi => {
+    const id = 'dt' + (++contatore) + '-' + Date.now()
+    const scadenza = setTimeout(() => {
+      if (attese.has(id)) { attese.delete(id); risolvi({ ok: false, error: 'La cassa non ha risposto' }) }
+    }, timeout)
+    attese.set(id, esito => { clearTimeout(scadenza); risolvi(esito) })
+    try {
+      window.DigitalCaseRT.inviaTcp(
+        id,
+        ip,
+        parseInt(porta, 10) || 1471,
+        JSON.stringify([comando]),
+        JSON.stringify({
+          terminatore: '\r\n',
+          fineRisposta: '',
+          attendi: true,
+          timeout: 8000,
+          attesaDopoRisposta: 500,
+        })
+      )
+    } catch (e) {
+      clearTimeout(scadenza)
+      attese.delete(id)
+      risolvi({ ok: false, error: e.message || 'Canale verso la cassa non disponibile' })
+    }
+  })
+}
+
 export function stampaConPonte({ ip, porta = 9100, documento, timeout = 8000 }) {
   preparaRicevitore()
   if (!ponteDisponibile()) {
@@ -83,6 +181,9 @@ export function inviaConPonte({ marca, ip, porta, azione, dati, comandi: comandi
 
   if (marca === 'rch') {
     return inviaRchConPonte({ ip, porta, comandi: comandiRch, timeout })
+  }
+  if (marca === 'ditron') {
+    return inviaDitronConPonte({ ip, porta, azione, dati, timeout })
   }
   if (marca !== '3i') {
     return Promise.resolve({ ok: false, error: 'Nell’app questa marca di cassa non è ancora gestita' })
