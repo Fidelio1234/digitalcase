@@ -198,7 +198,7 @@ class MainActivity : AppCompatActivity() {
     inner class PonteRT {
 
         @JavascriptInterface
-        fun versione(): Int = 2   // 2 = sa parlare anche con le RCH
+        fun versione(): Int = 3   // 3 = invio TCP generico (terminatore, fine risposta e timeout decisi dal programma)
 
         /**
          * @param id          identificativo della richiesta, torna indietro con la risposta
@@ -226,6 +226,56 @@ class MainActivity : AppCompatActivity() {
                 val js = "window.__digitalcaseRTesito && window.__digitalcaseRTesito(" +
                     JSONObject.quote(esito.toString()) + ")"
                 runOnUiThread { if (::web.isInitialized) web.evaluateJavascript(js, null) }
+            }
+        }
+
+        /**
+         * Invio su TCP, generico.
+         *
+         * Tutto cio' che cambia da una marca di cassa all'altra lo decide il
+         * programma, non l'app: terminatore, come si capisce che la risposta e'
+         * finita, quanto si aspetta. Cosi' per aggiungere una cassa basta
+         * pubblicare su Vercel, senza reinstallare l'app su nessun tablet.
+         *
+         * invia() resta al suo posto per le versioni vecchie del programma.
+         *
+         * @param opzioniJson {
+         *   "terminatore":  cosa si aggiunge in fondo a ogni comando ("\r" per le 3i, "\r\n" per le Ditron)
+         *   "fineRisposta": appena arriva questa stringa si smette di leggere;
+         *                   vuota = si legge finche' la cassa chiude o scade il timeout
+         *   "attendi":      false per chi non risponde (stampante delle comande)
+         *   "timeout":      millisecondi
+         *   "pausa":        millisecondi fra un comando e il successivo
+         *   "attesaDopoRisposta": una volta arrivato qualcosa, si aspetta solo
+         *                 questo tempo e poi si chiude. Serve alle casse che
+         *                 rispondono ma lasciano aperta la connessione: senza,
+         *                 si aspetterebbe il timeout pieno a ogni comando.
+         * }
+         */
+        @JavascriptInterface
+        fun inviaTcp(id: String, ip: String, porta: Int, comandiJson: String, opzioniJson: String) {
+            thread {
+                val esito = JSONObject().put("id", id)
+                try {
+                    val o = JSONObject(opzioniJson)
+                    val terminatore = o.optString("terminatore", "\r")
+                    val fineRisposta = o.optString("fineRisposta", "")
+                    val attendi = o.optBoolean("attendi", true)
+                    val timeout = o.optInt("timeout", TIMEOUT)
+                    val pausa = o.optInt("pausa", 200)
+                    val attesaDopoRisposta = o.optInt("attesaDopoRisposta", 0)
+
+                    val lista = JSONArray(comandiJson)
+                    var ultima = ""
+                    for (i in 0 until lista.length()) {
+                        ultima = mandaUno(ip, porta, lista.getString(i), attendi, terminatore, fineRisposta, timeout, attesaDopoRisposta)
+                        if (i < lista.length() - 1 && pausa > 0) Thread.sleep(pausa.toLong())
+                    }
+                    esito.put("ok", true).put("risposta", ultima)
+                } catch (e: Exception) {
+                    esito.put("ok", false).put("errore", e.message ?: e.toString())
+                }
+                rimanda(esito)
             }
         }
 
@@ -349,14 +399,29 @@ class MainActivity : AppCompatActivity() {
         return letto.toString()
     }
 
-    /** Come inviaTCP3iRaw in service.js: comando + CR, timeout 3 s, si tiene cio' che arriva. */
-    private fun mandaUno(ip: String, porta: Int, comando: String, attendi: Boolean): String {
+    /**
+     * Manda un comando su TCP e, se richiesto, legge la risposta.
+     *
+     * I valori predefiniti sono quelli delle 3i (comando + CR, si smette a "@@",
+     * timeout 3 s): cosi' invia() continua a comportarsi esattamente come prima.
+     * Le altre marche passano i propri da inviaTcp.
+     */
+    private fun mandaUno(
+        ip: String,
+        porta: Int,
+        comando: String,
+        attendi: Boolean,
+        terminatore: String = "\r",
+        fineRisposta: String = "@@",
+        timeout: Int = TIMEOUT,
+        attesaDopoRisposta: Int = 0
+    ): String {
         val socket = Socket()
         try {
-            socket.connect(InetSocketAddress(ip, porta), TIMEOUT)
-            socket.soTimeout = TIMEOUT
+            socket.connect(InetSocketAddress(ip, porta), timeout)
+            socket.soTimeout = timeout
             val out = socket.getOutputStream()
-            out.write((comando + "\r").toByteArray(Charsets.ISO_8859_1))
+            out.write((comando + terminatore).toByteArray(Charsets.ISO_8859_1))
             out.flush()
             if (!attendi) return "OK"
 
@@ -367,7 +432,12 @@ class MainActivity : AppCompatActivity() {
                     val quanti = socket.getInputStream().read(buffer)
                     if (quanti <= 0) break
                     letto.append(String(buffer, 0, quanti, Charsets.ISO_8859_1))
-                    if (letto.contains("@@")) break
+                    // Senza fineRisposta si legge finche' la cassa chiude o scade
+                    // il timeout: e' il caso delle Ditron, che non mandano "@@".
+                    if (fineRisposta.isNotEmpty() && letto.contains(fineRisposta)) break
+                    // Arrivato qualcosa: da qui in poi si aspetta poco. Come fa
+                    // service.js sul PC con le casse che non chiudono da sole.
+                    if (attesaDopoRisposta > 0) socket.soTimeout = attesaDopoRisposta
                 }
             } catch (e: SocketTimeoutException) {
                 // La cassa ha smesso di parlare: si tiene quello che e' arrivato.
