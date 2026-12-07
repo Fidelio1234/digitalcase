@@ -306,5 +306,162 @@ async function poll() {
 }
 
 console.log(`🔄 Polling attivo ogni ${POLL_INTERVAL/1000} secondi...`)
+
+// ── SCONTRINI VIA SUPABASE (tabella rt_richieste) ────────────────────────────
+// Un dispositivo che non puo' parlare con la cassa (iPad, telefono, qualsiasi
+// browser fuori dal PC) scrive una riga in rt_richieste. Qui la si prende e la
+// si gira a service.js sulla 3002, che sa gia' parlare con 3i, RCH e Ditron:
+// e' lo stesso identico percorso che fa il browser quando e' sul PC della cassa.
+// L'esito torna scritto nella stessa riga, e il dispositivo lo legge.
+//
+// REGOLA NON NEGOZIABILE: un documento fiscale non si ritenta MAI da soli.
+// Se non sappiamo com'e' finita, la riga resta in 'dubbio' e decide l'operatore.
+// Uno scontrino doppio non si butta come una comanda doppia: va stornato.
+
+// Gli scontrini vanno piu' svelti delle comande: al banco c'e' il cliente che aspetta.
+const POLL_RT = Math.max(1000, parseInt(env.POLL_RT, 10) || 2000)
+// Una chiusura fiscale puo' durare parecchio: qui si aspetta la cassa, non la rete.
+const TIMEOUT_RT = Math.max(10000, parseInt(env.TIMEOUT_RT, 10) || 60000)
+// Una riga presa in carico e mai chiusa oltre questo tempo e' orfana: il
+// cervellino e' morto mentre la lavorava, e nessuno sa se il documento e' uscito.
+const ORFANA_DOPO = 120000
+// Quante richieste al massimo in un solo ciclo, per non restare appesi.
+const MAX_PER_CICLO = 20
+// Oltre questo tempo la richiesta e' vecchia: chi l'aveva chiesta ha gia' avuto
+// la sua risposta (negativa) e se n'e' andato. Mandarla alla cassa adesso
+// farebbe uscire un documento fiscale che nessuno aspetta piu'.
+const SCADE_DOPO = Math.max(60000, parseInt(env.SCADE_DOPO, 10) || 120000)
+
+// Manda a service.js e distingue i fallimenti SICURI da quelli INCERTI:
+// incerto = il comando potrebbe essere arrivato alla cassa e aver stampato.
+function inviaAService(payload) {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(payload)
+    const req = require('http').request(STAMPANTE_SERVICE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }
+    }, res => {
+      let d = ''
+      res.on('data', c => d += c)
+      res.on('end', () => {
+        try { resolve(JSON.parse(d)) }
+        catch (e) { reject(Object.assign(new Error('Risposta service.js non valida: ' + d.slice(0, 200)), { incerto: true })) }
+      })
+    })
+    req.on('error', e => {
+      // Un errore nostro (dal setTimeout qui sotto) porta gia' il flag: non va riscritto.
+      if (e.incerto !== undefined) return reject(e)
+      // service.js non c'e' o ha rifiutato la connessione: non e' partito niente.
+      reject(Object.assign(new Error('service.js non raggiungibile: ' + e.message), { incerto: false }))
+    })
+    req.setTimeout(TIMEOUT_RT, () => req.destroy(Object.assign(
+      new Error('service.js non risponde entro ' + (TIMEOUT_RT / 1000) + 's'), { incerto: true })))
+    req.write(data)
+    req.end()
+  })
+}
+
+// Passa la riga da 'attesa' a 'in_corso'. Il filtro stato=eq.attesa e' il lucchetto:
+// se due cervellini guardano la stessa riga, solo uno se la prende davvero.
+async function prendiInCarico(riga) {
+  const grezzo = await httpPatch(
+    `${SUPABASE_URL}/rest/v1/rt_richieste?id=eq.${riga.id}&stato=eq.attesa`,
+    { stato: 'in_corso', presa_il: new Date().toISOString(), tentativi: (riga.tentativi || 0) + 1 },
+    { 'Prefer': 'return=representation' }
+  )
+  try { return JSON.parse(grezzo).length === 1 } catch (e) { return false }
+}
+
+// L'esito e' solo una scrittura, non un documento fiscale: ritentarlo e' sicuro.
+async function chiudiRiga(id, stato, risposta) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      await httpPatch(
+        `${SUPABASE_URL}/rest/v1/rt_richieste?id=eq.${id}`,
+        { stato, risposta, chiusa_il: new Date().toISOString() }
+      )
+      return true
+    } catch (e) {
+      await new Promise(r => setTimeout(r, 1000 * (i + 1)))
+    }
+  }
+  console.error(`✗✗ Esito di ${id} non salvato su Supabase: la riga resta in_corso`)
+  return false
+}
+
+// Righe lasciate a meta' da un cervellino morto: non si ritentano, si segnalano.
+async function recuperaOrfane() {
+  const limite = encodeURIComponent(new Date(Date.now() - ORFANA_DOPO).toISOString())
+  try {
+    const grezzo = await httpPatch(
+      `${SUPABASE_URL}/rest/v1/rt_richieste?negozio_id=eq.${NEGOZIO_ID}&stato=eq.in_corso&presa_il=lt.${limite}`,
+      {
+        stato: 'dubbio',
+        risposta: { ok: false, error: 'Interrotta a meta\': controllare sulla cassa se il documento e\' uscito.' },
+        chiusa_il: new Date().toISOString()
+      },
+      { 'Prefer': 'return=representation' }
+    )
+    const n = JSON.parse(grezzo).length
+    if (n) console.log(`⚠ ${n} richiesta/e interrotta/e messa/e in DUBBIO: controllare sulla cassa`)
+  } catch (e) {
+    console.error('Recupero orfane fallito:', e.message)
+  }
+}
+
+let isPollingRT = false
+
+async function pollRT() {
+  if (isPollingRT) return
+  isPollingRT = true
+  try {
+    // Una per volta, in fila: il registratore tiene un solo documento aperto.
+    for (let n = 0; n < MAX_PER_CICLO; n++) {
+      const righe = await httpGet(
+        `${SUPABASE_URL}/rest/v1/rt_richieste?negozio_id=eq.${NEGOZIO_ID}&stato=eq.attesa` +
+        `&select=id,marca,azione,ip,porta,dati,tentativi,creata_il&order=creata_il.asc&limit=1`
+      )
+      const riga = righe?.[0]
+      if (!riga) break
+      if (!await prendiInCarico(riga)) continue
+
+      // Prima si prende in carico, poi si guarda l'eta': cosi' nel frattempo
+      // nessun altro cervellino puo' lavorarla mentre noi decidiamo.
+      const eta = Date.now() - new Date(riga.creata_il).getTime()
+      if (eta > SCADE_DOPO) {
+        await chiudiRiga(riga.id, 'errore', { ok: false, error: `Scaduta: ferma da ${Math.round(eta / 1000)}s, nessuno aspettava piu' la risposta.` })
+        console.log(`\u231b RT ${riga.azione} ${riga.marca} SCARTATA: ferma da ${Math.round(eta / 1000)}s`)
+        continue
+      }
+
+      // Il campo dati contiene il resto del corpo cosi' come lo manderebbe il
+      // browser: { dati: {...}, comandi: [...] }. Lo spread lo rimette al suo posto.
+      const payload = { tipo: 'rt', marca: riga.marca, ip: riga.ip, porta: riga.porta, azione: riga.azione, ...(riga.dati || {}) }
+
+      let stato, risposta
+      try {
+        const r = await inviaAService(payload)
+        stato = (r && r.ok === false) ? 'errore' : 'fatto'
+        risposta = r
+      } catch (e) {
+        stato = e.incerto ? 'dubbio' : 'errore'
+        risposta = { ok: false, error: e.message, incerto: !!e.incerto }
+      }
+      await chiudiRiga(riga.id, stato, risposta)
+      const segno = stato === 'fatto' ? '✓' : (stato === 'dubbio' ? '⚠' : '✗')
+      console.log(`${segno} RT ${riga.azione} ${riga.marca} ${riga.ip || ''} → ${stato}`)
+    }
+  } catch (e) {
+    console.error('Errore polling RT:', e.message)
+  } finally {
+    isPollingRT = false
+  }
+}
+
+console.log(`🧾 Scontrini via Supabase: controllo ogni ${POLL_RT / 1000} secondi`)
+recuperaOrfane()
+setInterval(pollRT, POLL_RT)
+setInterval(recuperaOrfane, 60000)
+
 setInterval(poll, POLL_INTERVAL)
 poll() // Prima esecuzione immediata

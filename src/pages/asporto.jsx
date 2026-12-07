@@ -50,6 +50,7 @@ export default function AsportoPage() {
   const [inputCents, setInputCents] = useState(0)
   const [showNuovoAsporto, setShowNuovoAsporto] = useState(false)
   const [nomeCliente, setNomeCliente] = useState('')
+  const [oraRitiro, setOraRitiro] = useState('')
   const [showElimina, setShowElimina] = useState(null)
   const [toast, setToast] = useState('')
   const [impostazioni, setImpostazioni] = useState({})
@@ -82,15 +83,23 @@ export default function AsportoPage() {
     setTimeout(() => setToast(''), 2500)
   }
 
+  /** Mette l'ora di ritiro a fra tot minuti da adesso. Due tocchi invece di sei. */
+  function fraMinuti(minuti) {
+    const d = new Date(Date.now() + minuti * 60000)
+    const due = n => String(n).padStart(2, '0')
+    setOraRitiro(`${due(d.getHours())}:${due(d.getMinutes())}`)
+  }
+
   async function creaNuovoAsporto() {
     if (!nomeCliente.trim()) return
     const numero = await incrementaContatoraAsportoDb(NEGOZIO_ID)
-    const asporto = await nuovoAsportoDb(NEGOZIO_ID, nomeCliente.trim(), numero)
+    const asporto = await nuovoAsportoDb(NEGOZIO_ID, nomeCliente.trim(), numero, oraRitiro || null)
     if (asporto) {
       setAsporti(prev => [...prev, asporto])
       setAsportoAttivo(asporto.id)
       setRigheComanda([])
       setNomeCliente('')
+      setOraRitiro('')
       setShowNuovoAsporto(false)
     }
   }
@@ -201,6 +210,7 @@ export default function AsportoPage() {
     </style></head><body>
     <h2>PRECONTO ASPORTO</h2>
     <h3 style="text-align:center">#${asporto?.numero} — ${asporto?.nome_cliente}</h3>
+    ${asporto?.ora_ritiro ? `<h3 style="text-align:center;margin-top:0">RITIRO ORE ${asporto.ora_ritiro}</h3>` : ''}
     <p style="text-align:center;font-size:0.8em">${new Date().toLocaleString('it-IT')}</p>
     <hr/>
     ${righeComanda.map(r => `<div class="riga"><span>${r.quantita > 1 ? r.quantita+'x ' : ''}${r.nome}</span><span>€ ${fmt(r.totaleRiga)}</span></div>`).join('')}
@@ -271,7 +281,14 @@ export default function AsportoPage() {
               Nessun asporto aperto
             </div>
           )}
-          {asporti.map(a => (
+          {[...asporti].sort((x, y) => {
+            // Chi ha un orario viene prima, in ordine di ritiro. Chi non ce l'ha
+            // resta in fondo, nell'ordine in cui e' stato battuto.
+            if (x.ora_ritiro && y.ora_ritiro) return x.ora_ritiro.localeCompare(y.ora_ritiro)
+            if (x.ora_ritiro) return -1
+            if (y.ora_ritiro) return 1
+            return (x.numero || 0) - (y.numero || 0)
+          }).map(a => (
             <div key={a.id}
               onClick={() => selezionaAsporto(a.id)}
               onMouseDown={() => { longPressTimer.current = setTimeout(() => setShowElimina(a.id), 1500) }}
@@ -289,6 +306,11 @@ export default function AsportoPage() {
                 <Timer apertoAlle={a.aperto_alle} />
               </div>
               <div style={{ fontWeight:700, fontSize:'1.2rem', marginTop:2 }}>{a.nome_cliente}</div>
+              {a.ora_ritiro && (
+                <div style={{ fontSize:'0.95rem', fontWeight:700, color:'var(--dc-verde)', marginTop:2 }}>
+                  ⏰ ritiro {a.ora_ritiro}
+                </div>
+              )}
               <div style={{ fontSize:'0.9rem', color:'var(--dc-ambra)', marginTop:2 }}>
               {fmtOra(a.aperto_alle)} · {(a.righe || []).length === 1 ? '1 prodotto' : `${(a.righe || []).length} prodotti`}
               </div>
@@ -600,10 +622,38 @@ export default function AsportoPage() {
               onKeyDown={e => e.key === 'Enter' && creaNuovoAsporto()}
               placeholder="Cognome e Nome cliente..."
               autoFocus
-              style={{ width:'100%', background:'var(--dc-surface2)', border:'1px solid var(--dc-border)', borderRadius:10, padding:'12px', color:'var(--dc-text)', fontSize:'1rem', boxSizing:'border-box', outline:'none', marginBottom:16 }}
+              style={{ width:'100%', background:'var(--dc-surface2)', border:'1px solid var(--dc-border)', borderRadius:10, padding:'12px', color:'var(--dc-text)', fontSize:'1rem', boxSizing:'border-box', outline:'none', marginBottom:14 }}
             />
+
+            {/* Ora di ritiro: facoltativa. I pulsanti coprono quasi tutti i casi
+                senza aprire nessun selettore; il campo serve per l'orario preciso. */}
+            <div style={{ fontSize:'0.78rem', color:'var(--dc-ambra)', marginBottom:6 }}>
+              Ora di ritiro <span style={{ opacity:0.7 }}>(facoltativa)</span>
+            </div>
+            <div style={{ display:'flex', gap:6, marginBottom:8 }}>
+              {[15, 30, 45, 60].map(m => (
+                <button key={m} onClick={() => fraMinuti(m)}
+                  style={{ flex:1, padding:'10px 0', borderRadius:8, border:'1px solid var(--dc-border)', background:'var(--dc-surface2)', color:'var(--dc-text)', cursor:'pointer', fontSize:'0.9rem' }}>
+                  +{m === 60 ? '1h' : m}
+                </button>
+              ))}
+            </div>
+            <div style={{ display:'flex', gap:8, marginBottom:16, alignItems:'center' }}>
+              <input
+                type="time"
+                value={oraRitiro}
+                onChange={e => setOraRitiro(e.target.value)}
+                style={{ flex:1, background:'var(--dc-surface2)', border:'1px solid var(--dc-border)', borderRadius:10, padding:'10px', color:'var(--dc-text)', fontSize:'1.05rem', boxSizing:'border-box', outline:'none' }}
+              />
+              {oraRitiro && (
+                <button onClick={() => setOraRitiro('')}
+                  style={{ padding:'10px 14px', borderRadius:8, border:'1px solid var(--dc-border)', background:'transparent', color:'var(--dc-ambra)', cursor:'pointer' }}>
+                  Togli
+                </button>
+              )}
+            </div>
             <div style={{ display:'flex', gap:12 }}>
-              <button onClick={() => { setShowNuovoAsporto(false); setNomeCliente('') }}
+              <button onClick={() => { setShowNuovoAsporto(false); setNomeCliente(''); setOraRitiro('') }}
                 style={{ flex:1, padding:'12px', borderRadius:10, border:'1px solid var(--dc-border)', background:'transparent', color:'var(--dc-text)', cursor:'pointer' }}>
                 Annulla
               </button>

@@ -20,6 +20,7 @@ import { aggiornaStatoRtScontrinoDb } from '@/lib/supabase-db'
 import { sincronizzaBase, verificaScontrino, registraInvio, annullaInvio, segnalaProblemaStampa, EVENTO_RIFAI_SCONTRINO, CHIAVE_DA_RIFARE, versioneSupporta84F, escludiVerifica } from '@/lib/scontrino3i'
 import { parse88F } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
+import { viaSupabase, impostaNegozioRT } from '@/lib/rt-supabase'
 import AvvisoComande from '@/components/AvvisoComande'
 import Head from 'next/head'
 
@@ -42,14 +43,27 @@ async function callRT(marca, body, serviceIp) {
     // di rete — comune su Windows), ricade su 'localhost', che funziona
     // sempre quando chi chiama è lo stesso PC dove gira service.js.
     if (serviceIp) {
+      let resIp
       try {
-        const res = await fetch(`http://${serviceIp}:3002`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload })
-        return await res.json()
+        resIp = await fetch(`http://${serviceIp}:3002`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload })
       } catch (e) {
         console.log('callRT: serviceIp non raggiungibile, ricado su localhost:', e.message)
       }
+      if (resIp) return resIp.json()
     }
-    const res = await fetch('http://localhost:3002', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload })
+    // Solo il fetch sta dentro il try: se la connessione riesce, la richiesta
+    // e' arrivata al servizio e la cassa puo' aver gia' stampato. Da li' in poi
+    // non si riprova per nessun motivo, o si rischia lo scontrino doppio.
+    let res
+    try {
+      res = await fetch('http://localhost:3002', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload })
+    } catch (e) {
+      // Nessuna strada diretta verso la cassa (tipico di iPad e telefoni: una
+      // pagina https non puo' chiamare un http in rete locale). Ultimo tentativo
+      // passando da Supabase e dal cervellino acceso in negozio.
+      console.log('callRT: nessun servizio locale, passo da Supabase:', e.message)
+      return viaSupabase({ marca, ...body })
+    }
     return res.json()
   }
 }
@@ -86,7 +100,7 @@ export default function CassaPage() {
   //console.log('🔴 CASSA MONTATA - stack:', new Error().stack.split('\n')[2])
   const NEGOZIO_ID = useNegozioId()
   // Copia i dati del negozio dal database al browser (usati da mail e report)
-  useEffect(() => { if (NEGOZIO_ID) sincronizzaNegozioLocale(NEGOZIO_ID) }, [NEGOZIO_ID])
+  useEffect(() => { if (NEGOZIO_ID) { sincronizzaNegozioLocale(NEGOZIO_ID); impostaNegozioRT(NEGOZIO_ID) } }, [NEGOZIO_ID])
   const { negozio } = useNegozio() || {}
   const { user, logout, loading } = useAuth()
   const router = useRouter()
@@ -359,12 +373,20 @@ export default function CassaPage() {
     const iniziale = negozio?.rt_config
     if (iniziale?.config) setRtConfig(iniziale.config)
     if (iniziale?.mappatura) setRtMappatura(iniziale.mappatura)
+    if (!NEGOZIO_ID) return
     supabase.from('negozi').select('rt_config').eq('id', NEGOZIO_ID).single().then(({ data }) => {
       //console.log('RT config caricata:', JSON.stringify(data?.rt_config))
       if (data?.rt_config?.config) setRtConfig(data.rt_config.config)
       if (data?.rt_config?.mappatura) setRtMappatura(data.rt_config.mappatura)
     }).catch(() => {})
-  }, [])
+    // Le dipendenze NON possono restare vuote: su un dispositivo nuovo, al primo
+    // disegno della pagina il negozio non e' ancora risolto e useNegozioId()
+    // restituisce l'identificativo di ripiego. La query partirebbe con quello e
+    // non tornerebbe mai piu' a cercare la configurazione vera: rtConfig resterebbe
+    // vuota per sempre, il pannello RT non comparirebbe, e alla riga dell'invio
+    // tutta la stampa verrebbe saltata lasciando lo scontrino "emesso" senza che
+    // la cassa abbia stampato niente. Rigira quando l'identificativo arriva davvero.
+  }, [NEGOZIO_ID])
 
   // ── 3i: verifica che la cassa emetta davvero gli scontrini (comando 84F) ───
   const chiediNumeri3i = useCallback(async () => {

@@ -731,7 +731,7 @@ export async function getAsportiDb(negozioId) {
   return data || []
 }
 
-export async function nuovoAsportoDb(negozioId, nomeCliente, numero) {
+export async function nuovoAsportoDb(negozioId, nomeCliente, numero, oraRitiro = null) {
   const { data, error } = await supabase
     .from('asporti')
     .insert({
@@ -740,6 +740,10 @@ export async function nuovoAsportoDb(negozioId, nomeCliente, numero) {
       nome_cliente: nomeCliente,
       stato: 'aperto',
       righe: [],
+      // Ora in cui il cliente passa a ritirare, formato HH:MM. Facoltativa:
+      // spesso il cliente dice solo "passo piu' tardi", e obbligarlo a un
+      // orario farebbe scrivere al cassiere un numero a caso.
+      ora_ritiro: oraRitiro || null,
       aperto_alle: new Date().toISOString(),
     })
     .select()

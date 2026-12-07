@@ -1,7 +1,8 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { parse88F, eseguiChiusuraVerificata, ESITI, chiusuraEseguita, chiusuraDaConfermare } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
+import { viaSupabase, impostaNegozioRT } from '@/lib/rt-supabase'
 import { ENQ_AZZERAMENTI, numeroEnq } from '@/lib/rch'
 
 // RCH / Ditron: il programma non puo' rileggere lo stato della cassa come fa con la 3i,
@@ -38,7 +39,18 @@ async function callRT(marca, body) {
     return res.json()
   } else {
     console.log('callRT produzione - chiamata a localhost:3002')
-    const res = await fetch('http://localhost:3002', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'rt', marca, ...body }) })
+    // Solo il fetch sta dentro il try: se la connessione riesce, la richiesta e'
+    // arrivata al servizio e la cassa puo' aver gia' eseguito. Da li' in poi non si
+    // riprova per nessun motivo (una chiusura fiscale ripetuta non si rimedia).
+    let res
+    try {
+      res = await fetch('http://localhost:3002', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'rt', marca, ...body }) })
+    } catch (e) {
+      // Nessun servizio locale raggiungibile: tipico di iPad e telefoni, dove questo
+      // menu non ha mai funzionato. Si passa da Supabase e dal cervellino in negozio.
+      console.log('callRT: nessun servizio locale, passo da Supabase:', e.message)
+      return viaSupabase({ marca, ...body })
+    }
     return res.json()
   }
 }
@@ -51,6 +63,8 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
   const [chiusuraFase, setChiusuraFase] = useState(null)      // fase in corso della chiusura 3i
   const [esitoChiusura, setEsitoChiusura] = useState(null)    // esito mostrato nel modal
   const chiusuraInCorso = useRef(false)                        // blocca il doppio tocco
+  // callRT sta fuori dal componente e non vede le props: il negozio glielo diciamo qui.
+  useEffect(() => { if (negozioId) impostaNegozioRT(negozioId) }, [negozioId])
   const [annulloData, setAnnulloData] = useState({ nazz: '', ndoc: '', data: '' })
   const [ristampaData, setRistampaData] = useState({
     dataInizio: new Date().toLocaleDateString('it-IT', {day:'2-digit',month:'2-digit',year:'2-digit'}).replace(/\//g,''),

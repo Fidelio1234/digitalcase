@@ -12,7 +12,14 @@ const LOCK_SECONDS = 30
 function getSlug() {
   if (typeof window === 'undefined') return 'dmi'
   const hn = window.location.hostname
-  if (hn === 'localhost' || hn === '127.0.0.1') return process.env.NEXT_PUBLIC_NEGOZIO_SLUG || 'dmi'
+  // Indirizzi privati (192.168.x.x, 10.x.x.x, 172.16-31.x.x): e' il PC di casa o
+  // dell'ufficio visto da un altro dispositivo sulla stessa rete. Lo slug non si
+  // puo' ricavare dal nome, quindi si usa quello configurato, come per localhost.
+  // Attenzione: la condizione resta stretta apposta. Allargarla a "qualsiasi host
+  // che non sia un sottodominio" farebbe comparire la lista utenti del negozio
+  // predefinito anche a chi arriva su digitalcase.it senza sottodominio.
+  const reteLocale = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hn)
+  if (hn === 'localhost' || hn === '127.0.0.1' || reteLocale) return process.env.NEXT_PUBLIC_NEGOZIO_SLUG || 'dmi'
   return hn.replace('.digitalcase.it', '')
 }
 
