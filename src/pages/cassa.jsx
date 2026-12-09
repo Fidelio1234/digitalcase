@@ -453,9 +453,12 @@ export default function CassaPage() {
       salvaMotivoRtDb(NEGOZIO_ID, idScontrino, 'non verificabile: ' + (r.motivo || 'senza motivo'))
       return
     }
-    const stato = r.esito === 'emesso' ? 'emesso' : r.esito === 'non_emesso' ? 'non_emesso' : 'da_verificare'
+    // Il dubbio nasce "in_attesa": lo storico non lo mostra finche' il cassiere non
+    // decide (OK = da_verificare, Rifai = sostituito). Senza, comparirebbe nei totali
+    // di chi guarda lo storico da un altro dispositivo mentre l'avviso e' ancora aperto.
+    const stato = r.esito === 'emesso' ? 'emesso' : r.esito === 'non_emesso' ? 'non_emesso' : 'in_attesa'
     aggiornaStatoRtOCoda(idScontrino, stato, r.numero ?? null, r.azzeramento ?? null, r.motivo || null)
-    if (r.esito !== 'emesso' && !(r.esito === 'cassa_non_risponde' && avvisoGiaMostrato)) segnalaProblemaStampa({ esito: r.esito, ...dati, idDb: idScontrino })
+    if (r.esito !== 'emesso' && !(r.esito === 'cassa_non_risponde' && avvisoGiaMostrato)) segnalaProblemaStampa({ esito: r.esito, ...dati, idDb: idScontrino, negozioId: NEGOZIO_ID })
   }
 
   // ── RCH / Ditron: controlla che la cassa abbia accettato lo scontrino ───────
@@ -472,11 +475,11 @@ export default function CassaPage() {
     const incerto = r?.codice === 'carta_finita' || r?.codice === 'coperchio_aperto' ||
       /raggiungibile|timeout|non risponde|failed to fetch|networkerror|risposta non valida/i.test(msg)
     console.error('Scontrino ' + marca + ' NON confermato dalla cassa:', msg)
-    aggiornaStatoRtOCoda(idScontrino, incerto ? 'da_verificare' : 'non_emesso', null, null, msg)
+    aggiornaStatoRtOCoda(idScontrino, incerto ? 'in_attesa' : 'non_emesso', null, null, msg)
     const tipoRt = r?.codice === 'carta_finita' ? 'carta_finita'
       : r?.codice === 'coperchio_aperto' ? 'coperchio_aperto'
       : incerto ? 'non_risponde' : 'rifiutato'
-    segnalaProblemaStampa({ esito: incerto ? 'cassa_non_risponde' : 'non_emesso', tipoRt, ...dati, dettaglio: msg, idDb: idScontrino })
+    segnalaProblemaStampa({ esito: incerto ? 'cassa_non_risponde' : 'non_emesso', tipoRt, ...dati, dettaglio: msg, idDb: idScontrino, negozioId: NEGOZIO_ID })
     return false
   }
 
@@ -988,7 +991,7 @@ export default function CassaPage() {
               chiediNumeri: chiediNumeri3i,
               onSilenzio: () => {
                 avvisoAnticipato = true
-                segnalaProblemaStampa({ esito: 'cassa_non_risponde', ...datiScontrino, idDb: idScontrinoDb })
+                segnalaProblemaStampa({ esito: 'cassa_non_risponde', ...datiScontrino, idDb: idScontrinoDb, negozioId: NEGOZIO_ID })
               },
               onEsito: r => {
                 esitoStampa3i(r, idScontrinoDb, datiScontrino, avvisoAnticipato)

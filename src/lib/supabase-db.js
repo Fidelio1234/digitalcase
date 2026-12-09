@@ -1044,6 +1044,18 @@ export async function aggiornaStatoRtScontrinoDb(negozioId, idScontrino, stato, 
  * di quelle casse non resta traccia da nessuna parte e ogni indagine
  * ricomincia da zero.
  */
+// Cambia il solo stato, senza toccare numero, azzeramento e motivo gia' salvati:
+// serve al tasto OK dell'avviso, che sa dello stato ma non del resto.
+export async function salvaStatoRtDb(negozioId, idScontrino, stato) {
+  if (!idScontrino || !stato) return false
+  const { error } = await supabase
+    .from('scontrini')
+    .update({ stato_rt: stato })
+    .eq('id', idScontrino).eq('negozio_id', negozioId)
+  if (error) console.warn('Stato RT non salvato:', error.message)
+  return !error
+}
+
 export async function salvaMotivoRtDb(negozioId, idScontrino, motivo) {
   if (!idScontrino || !motivo) return false
   const { error } = await supabase

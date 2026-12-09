@@ -5,6 +5,8 @@ import {
   EVENTO_RIFAI_SCONTRINO, CHIAVE_DA_RIFARE,
   leggiProblemiStampa, rimuoviPrimoProblemaStampa,
 } from '@/lib/scontrino3i'
+import { esitoInCoda } from '@/lib/coda-scontrini'
+import { salvaStatoRtDb } from '@/lib/supabase-db'
 
 function fmt(cents) {
   return (cents / 100).toFixed(2).replace('.', ',')
@@ -29,6 +31,19 @@ export default function AvvisoStampaRT() {
   // Ricarica in cassa le righe dello scontrino non uscito, cosi' il cassiere non ribatte tutto.
   // Con la carta finita NON si propone: la cassa completa da sola la stampa e ne uscirebbero due.
   const puoRifare = Array.isArray(p.righe) && p.righe.length > 0 && p.tipoRt !== 'carta_finita'
+  // "OK": il cassiere ha controllato la cassa e non rifa'. Il dubbio esce
+  // dall'attesa e compare nello storico col suo cartellino giallo.
+  function confermaOk() {
+    if (p.idDb && p.negozioId) {
+      try {
+        if (!esitoInCoda(p.negozioId, p.idDb, { stato: 'da_verificare' })) {
+          salvaStatoRtDb(p.negozioId, p.idDb, 'da_verificare')
+        }
+      } catch (e) { console.error('Stato da_verificare non salvato:', e) }
+    }
+    rimuoviPrimoProblemaStampa()
+  }
+
   function rifaiScontrino() {
     try { sessionStorage.setItem(CHIAVE_DA_RIFARE, JSON.stringify({ righe: p.righe, idDb: p.idDb || null })) } catch (e) {}
     rimuoviPrimoProblemaStampa()
@@ -74,7 +89,7 @@ export default function AvvisoStampaRT() {
           </div>
         )}
         <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
-          <button onClick={rimuoviPrimoProblemaStampa} style={{
+          <button onClick={confermaOk} style={{
             padding: '12px 28px', borderRadius: 10, cursor: 'pointer',
             background: 'transparent', border: '1px solid #4a4d5e',
             color: '#eef0f6', fontWeight: 700, fontSize: '1rem',
