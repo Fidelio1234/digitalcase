@@ -16,7 +16,7 @@ import { supabase } from '@/lib/supabase'
 import { useCassa, euroInCentesimi } from '@/hooks/useCassa'
 import styles from '@/styles/Cassa.module.css'
 import { incrementaScontrino, incrementaChiusura, getContatori, resetScontrini } from '@/lib/storage'
-import { aggiornaStatoRtScontrinoDb } from '@/lib/supabase-db'
+import { aggiornaStatoRtScontrinoDb, salvaMotivoRtDb } from '@/lib/supabase-db'
 import { sincronizzaBase, verificaScontrino, registraInvio, annullaInvio, segnalaProblemaStampa, EVENTO_RIFAI_SCONTRINO, CHIAVE_DA_RIFARE, versioneSupporta84F, escludiVerifica } from '@/lib/scontrino3i'
 import { parse88F } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
@@ -351,6 +351,10 @@ export default function CassaPage() {
     return () => { attivo = false; clearInterval(t) }
   }, [NEGOZIO_ID])
 
+  // Id dello scontrino dubbio che il cassiere sta ribattendo: quando nasce il nuovo
+  // viene marcato "sostituito", cosi' non resta un doppione nello storico e nei totali.
+  const idDaSostituire = useRef(null)
+
   // "Rifai lo scontrino": l'avviso di stampa non riuscita lascia qui le righe da ribattere.
   useEffect(() => {
     const caricaDaRifare = () => {
@@ -358,7 +362,10 @@ export default function CassaPage() {
         const salvato = sessionStorage.getItem(CHIAVE_DA_RIFARE)
         if (!salvato) return
         sessionStorage.removeItem(CHIAVE_DA_RIFARE)
-        const righeVecchie = JSON.parse(salvato)
+        const letto = JSON.parse(salvato)
+        // Formato nuovo: { righe, idDb }. Formato vecchio (scheda gia' aperta): solo le righe.
+        const righeVecchie = Array.isArray(letto) ? letto : letto?.righe
+        if (!Array.isArray(letto) && letto?.idDb) idDaSostituire.current = letto.idDb
         if (Array.isArray(righeVecchie) && righeVecchie.length > 0) ripristinaRighe(righeVecchie)
       } catch (e) { console.error('Righe da rifare non caricate:', e) }
     }
@@ -431,17 +438,24 @@ export default function CassaPage() {
 
   // Segna l'esito della stampa: se lo scontrino e' ancora in coda locale (non salvato) l'esito viene annotato in coda
   // e applicato al salvataggio; altrimenti aggiorna subito il database.
-  function aggiornaStatoRtOCoda(idScontrino, stato, numero, azzeramento) {
+  function aggiornaStatoRtOCoda(idScontrino, stato, numero, azzeramento, motivo = null) {
     if (!idScontrino) return
     if (esitoInCoda(NEGOZIO_ID, idScontrino, { stato, numero, azzeramento })) return
-    aggiornaStatoRtScontrinoDb(NEGOZIO_ID, idScontrino, stato, numero, azzeramento)
+    aggiornaStatoRtScontrinoDb(NEGOZIO_ID, idScontrino, stato, numero, azzeramento, motivo)
   }
 
   function esitoStampa3i(r, idScontrino, dati, avvisoGiaMostrato = false) {
-    if (r.esito === 'non_verificabile') { console.log('Verifica scontrino 3i non possibile:', r.motivo); return }
+    if (r.esito === 'non_verificabile') {
+      console.log('Verifica scontrino 3i non possibile:', r.motivo)
+      // Lo stato resta vuoto, perche' non e' un allarme: lo scontrino e' uscito,
+      // e' la verifica che non si puo' fare. Il motivo pero' si salva, altrimenti
+      // di una cassa che non risponde all'84F non resta traccia da nessuna parte.
+      salvaMotivoRtDb(NEGOZIO_ID, idScontrino, 'non verificabile: ' + (r.motivo || 'senza motivo'))
+      return
+    }
     const stato = r.esito === 'emesso' ? 'emesso' : r.esito === 'non_emesso' ? 'non_emesso' : 'da_verificare'
-    aggiornaStatoRtOCoda(idScontrino, stato, r.numero ?? null, r.azzeramento ?? null)
-    if (r.esito !== 'emesso' && !(r.esito === 'cassa_non_risponde' && avvisoGiaMostrato)) segnalaProblemaStampa({ esito: r.esito, ...dati })
+    aggiornaStatoRtOCoda(idScontrino, stato, r.numero ?? null, r.azzeramento ?? null, r.motivo || null)
+    if (r.esito !== 'emesso' && !(r.esito === 'cassa_non_risponde' && avvisoGiaMostrato)) segnalaProblemaStampa({ esito: r.esito, ...dati, idDb: idScontrino })
   }
 
   // ── RCH / Ditron: controlla che la cassa abbia accettato lo scontrino ───────
@@ -458,11 +472,11 @@ export default function CassaPage() {
     const incerto = r?.codice === 'carta_finita' || r?.codice === 'coperchio_aperto' ||
       /raggiungibile|timeout|non risponde|failed to fetch|networkerror|risposta non valida/i.test(msg)
     console.error('Scontrino ' + marca + ' NON confermato dalla cassa:', msg)
-    aggiornaStatoRtOCoda(idScontrino, incerto ? 'da_verificare' : 'non_emesso', null, null)
+    aggiornaStatoRtOCoda(idScontrino, incerto ? 'da_verificare' : 'non_emesso', null, null, msg)
     const tipoRt = r?.codice === 'carta_finita' ? 'carta_finita'
       : r?.codice === 'coperchio_aperto' ? 'coperchio_aperto'
       : incerto ? 'non_risponde' : 'rifiutato'
-    segnalaProblemaStampa({ esito: incerto ? 'cassa_non_risponde' : 'non_emesso', tipoRt, ...dati, dettaglio: msg })
+    segnalaProblemaStampa({ esito: incerto ? 'cassa_non_risponde' : 'non_emesso', tipoRt, ...dati, dettaglio: msg, idDb: idScontrino })
     return false
   }
 
@@ -756,6 +770,12 @@ export default function CassaPage() {
       operatoreNome: user?.name || null,
     }
     idScontrinoDb = idClient // l'id nel database sara' questo: serve subito per segnare l'esito della stampa
+    // Il dubbio che il cassiere ha scelto di ribattere esce da storico e totali: da qui
+    // in poi la riga nuova esiste, quindi la vecchia e' un doppione certo.
+    if (idDaSostituire.current) {
+      aggiornaStatoRtOCoda(idDaSostituire.current, 'sostituito', null, null, 'rifatto dal cassiere')
+      idDaSostituire.current = null
+    }
     if (!accodaScontrino(NEGOZIO_ID, { id: idClient, creato: Date.now(), dati: datiSalvataggio })) {
       console.error('⚠️ ATTENZIONE: coda locale non scrivibile: se il salvataggio fallisce lo scontrino non resta in coda')
     }
@@ -960,7 +980,7 @@ export default function CassaPage() {
           const erroreDiRete = /raggiungibile|refused|econnrefused|ehostunreach|etimedout|unreachable|timeout|failed to (connect|fetch)|networkerror|network is|socket/i
           if (rispostaScontrino?.ok === false && erroreDiRete.test(rispostaScontrino?.error || '')) {
             annullaInvio(ticketScontrino)
-            esitoStampa3i({ esito: 'cassa_non_risponde' }, idScontrinoDb, datiScontrino)
+            esitoStampa3i({ esito: 'cassa_non_risponde', motivo: rispostaScontrino?.error }, idScontrinoDb, datiScontrino)
           } else {
             let avvisoAnticipato = false
             verificaScontrino({
@@ -968,7 +988,7 @@ export default function CassaPage() {
               chiediNumeri: chiediNumeri3i,
               onSilenzio: () => {
                 avvisoAnticipato = true
-                segnalaProblemaStampa({ esito: 'cassa_non_risponde', ...datiScontrino })
+                segnalaProblemaStampa({ esito: 'cassa_non_risponde', ...datiScontrino, idDb: idScontrinoDb })
               },
               onEsito: r => {
                 esitoStampa3i(r, idScontrinoDb, datiScontrino, avvisoAnticipato)
@@ -2010,7 +2030,7 @@ export default function CassaPage() {
           </div>
         </div>
       )}
-<AvvisoComande negozioId={NEGOZIO_ID} />
+<AvvisoComande negozioId={NEGOZIO_ID} conAsporti={!!impostazioni.asportoAbilitato} />
 <PannelloRT
   rtConfig={rtConfig}
   mappatura={rtMappatura}

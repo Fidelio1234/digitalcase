@@ -156,7 +156,7 @@ async function getReparti() {
 // Ritorna true se TUTTE le stampe sono andate a buon fine, false altrimenti.
 // In caso di fallimento parziale, il comanda_pending NON viene cancellato:
 // verrà ritentato al prossimo ciclo di polling.
-async function stampaTavolo(tavolo, pending, attive, reparti) {
+async function stampaTavolo(tavolo, pending, attive, reparti, intestazione = null) {
   const { righe, tipo = 'comanda' } = pending
   console.log(`📋 Nuova comanda: Tavolo ${tavolo.numero} - ${righe?.length} prodotti - tipo: ${tipo}`)
 
@@ -184,7 +184,7 @@ async function stampaTavolo(tavolo, pending, attive, reparti) {
     if (tipo === 'preconto') {
       await httpPost(STAMPANTE_SERVICE, {
         ip: stampante.ip, porta: stampante.porta || 9100,
-        tavolo: tavolo.numero, righe: righeFiltrate, tipo: 'preconto'
+        tavolo: tavolo.numero, righe: righeFiltrate, tipo: 'preconto', intestazione
       })
       continue
     }
@@ -202,7 +202,7 @@ async function stampaTavolo(tavolo, pending, attive, reparti) {
     for (const uscita of usciteOrdinate) {
       await httpPost(STAMPANTE_SERVICE, {
         ip: stampante.ip, porta: stampante.porta || 9100,
-        tavolo: tavolo.numero, righe: usciteMap[uscita],
+        tavolo: tavolo.numero, righe: usciteMap[uscita], intestazione,
         tipo: 'comanda', uscita: parseInt(uscita),
         totaleUscite: usciteOrdinate.length
       })
@@ -302,6 +302,99 @@ async function poll() {
     console.error('Errore polling:', e.message)
   } finally {
     isPolling = false
+    if (++giroAsporti % CICLI_ASPORTI === 0) pollAsporti()
+  }
+}
+
+
+// ── COMANDE DEGLI ASPORTI ────────────────────────────────────────────────────
+// Stesso meccanismo dei tavoli, su un'altra tabella: il programma scrive
+// asporti.comanda_pending quando il cassiere preme "Manda in cucina", qui la si
+// prende e la si stampa. Si riusa stampaTavolo, cosi' il filtro per stampante,
+// il raggruppamento per uscita e le pause restano scritti in un posto solo.
+//
+// Gli asporti si guardano a giri alterni (ogni CICLI_ASPORTI giri di poll):
+// una seconda interrogazione a ogni ciclo raddoppierebbe le richieste a
+// Supabase, e in cucina 5 secondi in piu' non li nota nessuno.
+const CICLI_ASPORTI = Math.max(1, parseInt(env.CICLI_ASPORTI, 10) || 2)
+let giroAsporti = 0
+let isPollingAsporti = false
+
+async function pollAsporti() {
+  if (isPollingAsporti) return
+  isPollingAsporti = true
+  try {
+    const asporti = await httpGet(
+      `${SUPABASE_URL}/rest/v1/asporti?negozio_id=eq.${NEGOZIO_ID}&comanda_pending=not.is.null` +
+      `&select=id,numero,nome_cliente,ora_ritiro,comanda_pending`
+    )
+    if (!asporti?.length) return
+
+    const stampanti = await getStampanti()
+    const reparti = await getReparti()
+    const attive = stampanti.filter(s => s.attiva && s.ip)
+    if (!attive.length) {
+      console.log('⚠️  Nessuna stampante configurata')
+      return
+    }
+
+    for (const asporto of asporti) {
+      const pending = asporto.comanda_pending
+      if (!pending) continue
+
+      // Cosa legge la cucina. L'etichetta va anche nel campo `tavolo`: se su
+      // questo PC service.js fosse rimasto indietro e non conoscesse ancora
+      // l'intestazione, la comanda esce lo stesso con scritto "TAVOLO ASPORTO #12".
+      const etichetta = `ASPORTO #${asporto.numero}`
+      const intestazione = [
+        etichetta,
+        String(asporto.nome_cliente || '').toUpperCase(),
+        asporto.ora_ritiro ? `RITIRO ORE ${asporto.ora_ritiro}` : null,
+      ].filter(Boolean).join('\n')
+
+      try {
+        // Stampa PRIMA di cancellare: se fallisce resta in coda e si ritenta.
+        await stampaTavolo({ numero: etichetta }, pending, attive, reparti, intestazione)
+
+        const filtroId = pending.id ? `&comanda_pending->>id=eq.${pending.id}` : ''
+        await httpPatch(
+          `${SUPABASE_URL}/rest/v1/asporti?negozio_id=eq.${NEGOZIO_ID}&id=eq.${asporto.id}${filtroId}`,
+          { comanda_pending: null }
+        )
+
+        fallisceDa.delete(pending.id || `asporto-${asporto.id}`)
+        console.log(`✓ Comanda ${etichetta} stampata e rimossa`)
+      } catch (errAsporto) {
+        const chiave = pending.id || `asporto-${asporto.id}`
+        const da = fallisceDa.get(chiave) || Date.now()
+        fallisceDa.set(chiave, da)
+        const insisteDa = Date.now() - da
+        const motivo = `${errAsporto.message || '(nessun messaggio)'} | ${errAsporto.name} ${errAsporto.code || ''}`
+
+        if (insisteDa >= ABBANDONA_DOPO) {
+          console.error(`✗✗ Comanda ${etichetta} ABBANDONATA dopo ${Math.round(insisteDa/1000)}s di tentativi falliti.`)
+          console.error(`   Ultimo errore: ${motivo}`)
+          console.error(`   La stampante non risponde: controllare che sia accesa, collegata e con la carta.`)
+          try {
+            const filtroAbb = pending.id ? `&comanda_pending->>id=eq.${pending.id}` : ''
+            await httpPatch(
+              `${SUPABASE_URL}/rest/v1/asporti?negozio_id=eq.${NEGOZIO_ID}&id=eq.${asporto.id}${filtroAbb}`,
+              { comanda_pending: null }
+            )
+            fallisceDa.delete(chiave)
+          } catch (errPulizia) {
+            console.error(`   (non sono riuscito a toglierla dalla coda: ${errPulizia.message})`)
+          }
+        } else {
+          const restano = Math.round((ABBANDONA_DOPO - insisteDa) / 1000)
+          console.error(`✗ Stampa ${etichetta} fallita, riprovo ancora per ${restano}s: ${motivo}`)
+        }
+      }
+    }
+  } catch (e) {
+    console.error('Errore polling asporti:', e.message)
+  } finally {
+    isPollingAsporti = false
   }
 }
 

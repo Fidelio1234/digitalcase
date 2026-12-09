@@ -73,7 +73,7 @@ const NORMAL = GS + '\x21\x00'
 const CUT = GS + '\x56\x00'
 const FEED = '\n'
 
-function buildComanda(tavolo, righe, tipo, uscita, totaleUscite) {
+function buildComanda(tavolo, righe, tipo, uscita, totaleUscite, intestazione) {
   let doc = ''
   doc += RESET
 
@@ -82,7 +82,9 @@ function buildComanda(tavolo, righe, tipo, uscita, totaleUscite) {
     const numCmd = getNumeroComanda()
     doc += `COMANDA N. ${numCmd}\n`
     doc += BIG + BOLD_ON
-    doc += `TAVOLO ${tavolo}\n`
+    // Asporto: il cervellino manda l'intestazione gia' pronta (anche su piu'
+    // righe: numero, cliente, ora di ritiro). Senza, resta come e' sempre stato.
+    doc += (intestazione || `TAVOLO ${tavolo}`) + '\n'
     doc += NORMAL + BOLD_OFF
     if (uscita && totaleUscite > 1) {
       doc += BOLD_ON + `*** USCITA ${uscita} di ${totaleUscite} ***\n` + BOLD_OFF
@@ -116,7 +118,7 @@ function buildComanda(tavolo, righe, tipo, uscita, totaleUscite) {
   } else if (tipo === 'preconto') {
     doc += `PRECONTO\n`
     doc += NORMAL + BOLD_OFF
-    doc += `Tavolo ${tavolo}\n`
+    doc += (intestazione || `Tavolo ${tavolo}`) + '\n'
     doc += LEFT + '-----------------------------------------------\n'
     for (const r of righe) {
       const prezzo = ((r.totaleRiga || 0) / 100).toFixed(2)
@@ -425,8 +427,8 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const { ip, porta, tavolo, righe, tipo, uscita, totaleUscite } = payload
-      const doc = buildComanda(tavolo, righe, tipo || 'comanda', uscita, totaleUscite)
+      const { ip, porta, tavolo, righe, tipo, uscita, totaleUscite, intestazione } = payload
+      const doc = buildComanda(tavolo, righe, tipo || 'comanda', uscita, totaleUscite, intestazione)
       await inviaTCP(ip, porta || 9100, doc)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ ok: true }))

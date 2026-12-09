@@ -75,3 +75,64 @@ export async function stampaComanda(tavolo, righe, tipo = 'comanda', reparti = [
   // Chi ha mandato la comanda deve poter aspettare la stampa vera
   return { id: idComanda }
 }
+
+/**
+ * Comanda di cucina per un ASPORTO.
+ *
+ * Stesso meccanismo dei tavoli, altra casella: qui si scrive
+ * asporti.comanda_pending, e il cervellino in negozio (service-polling.js) la
+ * prende e la stampa mettendoci sopra numero, cliente e ora di ritiro.
+ *
+ * Due differenze volute rispetto ai tavoli:
+ * - non passa dal ponte del tablet, cosi' c'e' un percorso solo da mantenere.
+ *   Su Android la comanda esce dal cervellino: qualche secondo in piu', nulla di piu'.
+ * - `righe` sono solo quelle DA MANDARE, non tutta la comanda: chi chiama
+ *   decide cosa e' gia' uscito.
+ *
+ * Ritorna { id } se la comanda e' stata messa in coda, null se non c'e'
+ * nessuna stampante di cucina configurata per questo negozio.
+ */
+export async function stampaComandaAsporto(asportoId, righe, reparti = [], negozioId = null) {
+  const NEGOZIO_ID = negozioId || NEGOZIO_ID_DEFAULT
+  if (!asportoId || !righe?.length) return null
+
+  const { data: imp } = await supabase
+    .from('impostazioni_negozio')
+    .select('stampanti')
+    .eq('negozio_id', NEGOZIO_ID)
+    .maybeSingle()
+  const haStampanti = (imp?.stampanti || []).some(s => s.attiva && s.ip)
+  if (!haStampanti) return null
+
+  // Se una comanda e' ancora in attesa di stampa, la nuova si ACCODA: in cucina
+  // devono arrivare tutti i prodotti, non solo gli ultimi battuti.
+  const { data: esistente } = await supabase
+    .from('asporti')
+    .select('comanda_pending')
+    .eq('negozio_id', NEGOZIO_ID)
+    .eq('id', asportoId)
+    .maybeSingle()
+  const pendente = esistente?.comanda_pending
+  const righeFinali = Array.isArray(pendente?.righe) ? [...pendente.righe, ...righe] : righe
+
+  const idComanda = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+  const { error } = await supabase
+    .from('asporti')
+    .update({
+      comanda_pending: {
+        id: idComanda,
+        ts: Date.now(),
+        righe: righeFinali,
+        tipo: 'comanda',
+        reparti: reparti.map(r => ({ id: r.id, uscita: r.uscita || 1 })),
+      },
+    })
+    .eq('negozio_id', NEGOZIO_ID)
+    .eq('id', asportoId)
+
+  if (error) {
+    console.error('Comanda asporto non messa in coda:', error.message)
+    return null
+  }
+  return { id: idComanda }
+}

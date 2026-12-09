@@ -16,7 +16,7 @@ const OGNI = 30000
  *
  * Si legge solo l'identificativo e l'ora, non le righe: poche decine di byte.
  */
-export function useComandeInAttesa(negozioId) {
+export function useComandeInAttesa(negozioId, conAsporti = false) {
   const [inRitardo, setInRitardo] = useState([])
   const primoAvvistamento = useRef(new Map())
 
@@ -26,16 +26,37 @@ export function useComandeInAttesa(negozioId) {
 
     async function controlla() {
       if (typeof document !== 'undefined' && document.hidden) return
-      const { data, error } = await supabase
+      const CAMPI = 'numero, idComanda:comanda_pending->>id, ts:comanda_pending->>ts, tipo:comanda_pending->>tipo'
+
+      const daTavoli = supabase
         .from('tavoli')
-        .select('numero, idComanda:comanda_pending->>id, ts:comanda_pending->>ts, tipo:comanda_pending->>tipo')
+        .select(CAMPI)
         .eq('negozio_id', negozioId)
         .not('comanda_pending', 'is', null)
+
+      // Gli asporti si guardano solo dove il modulo e' acceso: altrimenti sarebbe
+      // una richiesta a Supabase ogni 30 secondi, per ogni cassa accesa, a vuoto.
+      const daAsporti = conAsporti
+        ? supabase
+            .from('asporti')
+            .select(CAMPI)
+            .eq('negozio_id', negozioId)
+            .not('comanda_pending', 'is', null)
+        : Promise.resolve({ data: [], error: null })
+
+      const [tav, asp] = await Promise.all([daTavoli, daAsporti])
       if (!vivo) return
-      if (error) {
-        console.warn('comande in attesa: lettura fallita —', error.message)
+      if (tav.error) {
+        console.warn('comande in attesa: lettura tavoli fallita —', tav.error.message)
         return
       }
+      // Un errore sugli asporti non deve nascondere i tavoli: si segnala e si prosegue.
+      if (asp.error) console.warn('comande in attesa: lettura asporti fallita —', asp.error.message)
+
+      const data = [
+        ...(tav.data || []).map(r => ({ ...r, origine: 'tavolo' })),
+        ...(asp.data || []).map(r => ({ ...r, origine: 'asporto' })),
+      ]
 
       const ora = Date.now()
       const ancoraPresenti = new Map()
@@ -49,12 +70,19 @@ export function useComandeInAttesa(negozioId) {
         const scritta = t.ts ? parseInt(t.ts, 10) : (primoAvvistamento.current.get(t.idComanda) || ora)
         ancoraPresenti.set(t.idComanda, scritta)
         if (ora - scritta >= ATTESA_MAX) {
-          tardi.push({ numero: t.numero, tipo: t.tipo || 'comanda', da: scritta })
+          tardi.push({
+            numero: t.numero,
+            tipo: t.tipo || 'comanda',
+            da: scritta,
+            origine: t.origine,
+            etichetta: t.origine === 'asporto' ? `asporto #${t.numero}` : `tavolo ${t.numero}`,
+          })
         }
       }
 
       primoAvvistamento.current = ancoraPresenti
-      setInRitardo(tardi.sort((a, b) => a.numero - b.numero))
+      // Prima gli asporti, poi i tavoli, e dentro ogni gruppo per numero.
+      setInRitardo(tardi.sort((a, b) => String(a.origine).localeCompare(String(b.origine)) || a.numero - b.numero))
     }
 
     controlla()
@@ -66,7 +94,7 @@ export function useComandeInAttesa(negozioId) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', alRitorno)
     }
-  }, [negozioId])
+  }, [negozioId, conAsporti])
 
   return inRitardo
 }

@@ -1024,12 +1024,33 @@ export async function creaNotaCreditoDb(negozioId, orig) {
 // ─── STATO EMISSIONE SULLA CASSA 3i ──────────────────────────────────────────
 // stato: 'emesso' | 'non_emesso' | 'da_verificare'. Richiede le colonne
 // stato_rt, numero_rt, azzeramento_rt nella tabella scontrini (vedi sql-scontrini-stato-rt.sql).
-export async function aggiornaStatoRtScontrinoDb(negozioId, idScontrino, stato, numeroRt = null, azzeramentoRt = null) {
+export async function aggiornaStatoRtScontrinoDb(negozioId, idScontrino, stato, numeroRt = null, azzeramentoRt = null, motivoRt = null) {
   const { error } = await supabase
     .from('scontrini')
-    .update({ stato_rt: stato, numero_rt: numeroRt, azzeramento_rt: azzeramentoRt })
+    .update({ stato_rt: stato, numero_rt: numeroRt, azzeramento_rt: azzeramentoRt, motivo_rt: motivoRt })
     .eq('id', idScontrino)
     .eq('negozio_id', negozioId)
   if (error) console.warn('Stato RT scontrino non salvato:', error.message)
+  return !error
+}
+
+/**
+ * Salva SOLO il motivo, senza toccare lo stato.
+ *
+ * Serve per gli esiti che non sono un allarme e che quindi non scrivono uno
+ * stato: "non verificabile" su una cassa che non risponde al comando 84F
+ * (il caso di Cabiria), oppure dopo una chiusura fiscale, quando la
+ * numerazione riparte e il confronto non e' piu' possibile. Senza questo,
+ * di quelle casse non resta traccia da nessuna parte e ogni indagine
+ * ricomincia da zero.
+ */
+export async function salvaMotivoRtDb(negozioId, idScontrino, motivo) {
+  if (!idScontrino || !motivo) return false
+  const { error } = await supabase
+    .from('scontrini')
+    .update({ motivo_rt: String(motivo).slice(0, 200) })
+    .eq('id', idScontrino)
+    .eq('negozio_id', negozioId)
+  if (error) console.warn('Motivo RT non salvato:', error.message)
   return !error
 }

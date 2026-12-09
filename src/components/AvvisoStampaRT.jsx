@@ -30,7 +30,7 @@ export default function AvvisoStampaRT() {
   // Con la carta finita NON si propone: la cassa completa da sola la stampa e ne uscirebbero due.
   const puoRifare = Array.isArray(p.righe) && p.righe.length > 0 && p.tipoRt !== 'carta_finita'
   function rifaiScontrino() {
-    try { sessionStorage.setItem(CHIAVE_DA_RIFARE, JSON.stringify(p.righe)) } catch (e) {}
+    try { sessionStorage.setItem(CHIAVE_DA_RIFARE, JSON.stringify({ righe: p.righe, idDb: p.idDb || null })) } catch (e) {}
     rimuoviPrimoProblemaStampa()
     if (router.pathname === '/cassa') window.dispatchEvent(new Event(EVENTO_RIFAI_SCONTRINO))
     else router.push('/cassa')

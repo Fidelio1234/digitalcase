@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
 import { getRepartiDb, getAsportiDb, nuovoAsportoDb, salvaAsportoDb, chiudiAsportoDb, eliminaAsportoDb, incrementaContatoraAsportoDb } from '@/lib/supabase-db'
 import { getImpostazioniDb } from '@/lib/supabase-db'
+import { stampaComandaAsporto } from '@/lib/stampante'
 
 const ICONE = {
   coffee:'☕', cake:'🍰', food:'🍽️', drink:'🥤', beer:'🍺',
@@ -123,7 +124,10 @@ export default function AsportoPage() {
     const iva = sr?.ivaOverride ?? reparto.iva ?? 10
 
     setRigheComanda(prev => {
-      const idx = prev.findIndex(r => r.nome === nome && r.importo === importo)
+      // Una riga gia mandata in cucina non si fonde con le nuove: la seconda
+      // margherita deve essere una riga a parte, o erediterebbe il segno
+      // della prima e in cucina non arriverebbe mai.
+      const idx = prev.findIndex(r => r.nome === nome && r.importo === importo && !r.inviata)
       if (idx >= 0) {
         const aggiornato = [...prev]
         aggiornato[idx] = { ...aggiornato[idx], quantita: aggiornato[idx].quantita + 1, totaleRiga: (aggiornato[idx].quantita + 1) * importo }
@@ -174,6 +178,28 @@ export default function AsportoPage() {
       nuove[idx] = applicaNota(r)
       return nuove
     })
+  }
+
+  /**
+   * Manda in cucina SOLO quello che non e' ancora uscito.
+   * Le righe gia' mandate restano segnate: un secondo tocco manda le aggiunte,
+   * non ripete l'ordine. La comanda finisce in asporti.comanda_pending e la
+   * stampa il cervellino in negozio.
+   */
+  async function mandaInCucina() {
+    if (!asportoAttivo) return
+    const daMandare = righeComanda.filter(r => !r.inviata)
+    if (daMandare.length === 0) { showToast('Niente di nuovo da mandare'); return }
+
+    // Prima si mette in coda, poi si segna: se la coda non riesce, le righe
+    // restano da mandare e si puo' ritentare.
+    const esito = await stampaComandaAsporto(asportoAttivo, daMandare, reparti, NEGOZIO_ID)
+    if (!esito) { showToast('Nessuna stampante di cucina configurata'); return }
+
+    const nuove = righeComanda.map(r => ({ ...r, inviata: true }))
+    setRigheComanda(nuove)
+    await salvaAsportoDb(NEGOZIO_ID, asportoAttivo, nuove)
+    showToast(daMandare.length === 1 ? 'In cucina: 1 prodotto' : `In cucina: ${daMandare.length} prodotti`)
   }
 
   async function salvaComanda() {
@@ -329,6 +355,10 @@ export default function AsportoPage() {
                 <div style={{ fontSize:'0.92rem', color:'var(--dc-ambra)' }}>Chiamato alle {fmtOra(asportoCorrente.aperto_alle)}</div>
               </div>
               <div style={{ display:'flex', gap:8 }}>
+                <button onClick={mandaInCucina}
+                  style={{ padding:'8px 12px', borderRadius:8, border:'1px solid var(--dc-ambra)', background:'rgba(var(--dc-ambra-rgb), 0.12)', color:'var(--dc-ambra)', cursor:'pointer', fontSize:'0.98rem', fontWeight:700 }}>
+                  In cucina
+                </button>
                 <button onClick={preconto}
                   style={{ padding:'8px 12px', borderRadius:8, border:'1px solid var(--dc-border)', background:'transparent', color:'var(--dc-ambra)', cursor:'pointer', fontSize:'0.98rem' }}>
                   🖨️ Preconto
@@ -370,7 +400,9 @@ export default function AsportoPage() {
                         📝 {r.nota}{r.nota.startsWith('+') && r.importoBase ? ` +€${((r.importo - r.importoBase)/100).toFixed(2).replace('.',',')}` : ''}
                       </div>
                     )}
-                    <div style={{ fontSize:'0.72rem', color:'var(--dc-muted)' }}>€ {fmt(r.importo)} cad.</div>
+                    <div style={{ fontSize:'0.72rem', color: r.inviata ? 'var(--dc-verde)' : 'var(--dc-muted)' }}>
+                      € {fmt(r.importo)} cad.{r.inviata ? ' · gia in cucina' : ''}
+                    </div>
                   </div>
                 </div>
                 <div style={{ display:'flex', gap:8, alignItems:'center' }}>

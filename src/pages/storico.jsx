@@ -104,6 +104,8 @@ export default function StoricoPage() {
     : null
 
   const scontriniFiltrati = storico.filter(s => {
+    // Dubbio che il cassiere ha ribattuto: non si mostra e non entra in nessun totale.
+    if (s.statoRt === 'sostituito') return false
     const dataOk = filtroData ? s.timestamp?.startsWith(filtroData) : true
     const metodoOk = filtroMetodo === 'annullati' ? s.annullato : (!s.annullato && (filtroMetodo === 'tutti' || s.metodo === filtroMetodo))
     const testOk = ricerca
@@ -149,6 +151,8 @@ async function eseguiChiusura() {
     const storicoFresco = await getStoricoDb(NEGOZIO_ID, filtroData ? { data: filtroData } : {})
 
     const scontriniDaChiudere = storicoFresco.filter(s => {
+      // Dubbio ribattuto dal cassiere: fuori anche dai totali della chiusura.
+      if (s.statoRt === 'sostituito') return false
       const dataOk = filtroData ? s.timestamp?.startsWith(filtroData) : true
       const metodoOk = filtroMetodo === 'annullati' ? s.annullato : (!s.annullato && (filtroMetodo === 'tutti' || s.metodo === filtroMetodo))
       const testOk = ricerca
