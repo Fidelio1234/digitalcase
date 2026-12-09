@@ -353,7 +353,26 @@ export default function CassaPage() {
 
   // Id dello scontrino dubbio che il cassiere sta ribattendo: quando nasce il nuovo
   // viene marcato "sostituito", cosi' non resta un doppione nello storico e nei totali.
+  // Chiusura da ripetere quando il cassiere sceglie "Rifai lo scontrino":
+  // metodo, resto e contatto dell'originale, cosi' la stampa riparte da sola.
+  const [rifacimentoAuto, setRifacimentoAuto] = useState(null)
+  // Chiuso il modale, l'automatismo si spegne: senza, la chiusura successiva
+  // partirebbe da sola senza che nessuno l'abbia chiesta.
+  useEffect(() => { if (!showChiusura) setRifacimentoAuto(null) }, [showChiusura])
+
   const idDaSostituire = useRef(null)
+  // Chiusura da ripetere, in attesa che le righe entrino davvero nello stato.
+  const rifacimentoInSospeso = useRef(null)
+  // Entrate le righe, si passa dalla strada normale (handleChiudi): crea uno
+  // scontrino nuovo con un id suo. Riusare quello vecchio farebbe scattare la
+  // protezione contro il doppio tocco, e la stampa non partirebbe mai.
+  useEffect(() => {
+    if (!rifacimentoInSospeso.current || righe.length === 0) return
+    const chiusura = rifacimentoInSospeso.current
+    rifacimentoInSospeso.current = null
+    setRifacimentoAuto({ ...chiusura, quando: Date.now() })
+    handleChiudi()
+  }, [righe])
 
   // "Rifai lo scontrino": l'avviso di stampa non riuscita lascia qui le righe da ribattere.
   useEffect(() => {
@@ -367,6 +386,13 @@ export default function CassaPage() {
         const righeVecchie = Array.isArray(letto) ? letto : letto?.righe
         if (!Array.isArray(letto) && letto?.idDb) idDaSostituire.current = letto.idDb
         if (Array.isArray(righeVecchie) && righeVecchie.length > 0) ripristinaRighe(righeVecchie)
+        // Il clic su "Rifai lo scontrino" e' gia' la conferma del cassiere, che ha
+        // appena letto l'avviso e controllato la cassa: non si richiede nulla.
+        // Qui le righe sono appena state rimesse e lo stato non e' ancora
+        // aggiornato: si segna l'intenzione, la esegue l'effetto piu' sopra.
+        if (!Array.isArray(letto) && letto?.chiusura && Array.isArray(righeVecchie) && righeVecchie.length > 0) {
+          rifacimentoInSospeso.current = letto.chiusura
+        }
       } catch (e) { console.error('Righe da rifare non caricate:', e) }
     }
     caricaDaRifare()
@@ -977,7 +1003,7 @@ export default function CassaPage() {
 
           // Verifica che la cassa abbia DAVVERO emesso lo scontrino (comando 84F).
           // Avviene in background: il cassiere non aspetta niente.
-          const datiScontrino = { totale: info.totale, metodo: info.metodo, ora: new Date().toISOString(), righe: righeDaRifare }
+          const datiScontrino = { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare }
           // Il messaggio cambia a seconda di chi parla con la cassa (servizio sul PC,
           // canale dell'app, browser): si riconoscono tutte le forme di "non risponde".
           const erroreDiRete = /raggiungibile|refused|econnrefused|ehostunreach|etimedout|unreachable|timeout|failed to (connect|fetch)|networkerror|network is|socket/i
@@ -1050,7 +1076,7 @@ export default function CassaPage() {
           }
 
           const resRch = await callRT('rch', { ip: rtConfig.ip, porta: rtConfig.porta || 80, comandi }, rtConfig.serviceIp)
-          if (!esitoStampaGenerico(resRch, 'rch', idScontrinoDb, { totale: info.totale, metodo: info.metodo, ora: new Date().toISOString(), righe: righeDaRifare })) return
+          if (!esitoStampaGenerico(resRch, 'rch', idScontrinoDb, { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare })) return
           stampaRtConfermata = true
 
           // Stampa scontrino di cortesia RCH
@@ -1080,7 +1106,7 @@ export default function CassaPage() {
 
           const resDitron = await callRT('ditron', { ip: rtConfig.ip, porta: rtConfig.porta, azione: 'scontrino', dati: { righe: righeConRt, metodo: info.metodo === 'cortesia' ? 'contanti' : info.metodo, totale: info.totale, resto: info.resto || 0, contatto: cfPivaPerCassa(info.contatto) } }, rtConfig.serviceIp)
           console.log('📟 Risposta Ditron (scontrino):', JSON.stringify(resDitron))
-          if (!esitoStampaGenerico(resDitron, 'ditron', idScontrinoDb, { totale: info.totale, metodo: info.metodo, ora: new Date().toISOString(), righe: righeDaRifare })) return
+          if (!esitoStampaGenerico(resDitron, 'ditron', idScontrinoDb, { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare })) return
           stampaRtConfermata = true
 
           // Stampa scontrino di cortesia se richiesto (cortesia o carta con modulo abilitato)
@@ -1108,9 +1134,9 @@ export default function CassaPage() {
         console.error('Errore stampa RT:', e)
         // Errore dopo la conferma (es. solo lo scontrino di cortesia): lo scontrino principale c'e', la mail parte
         if (rtConfig?.marca !== '3i' && stampaRtConfermata) inviaEmailCliente(info)
-        if (rtConfig?.marca !== '3i' && !stampaRtConfermata) esitoStampaGenerico({ ok: false, error: 'Servizio locale non raggiungibile: ' + (e?.message || e) }, rtConfig?.marca, idScontrinoDb, { totale: info.totale, metodo: info.metodo, ora: new Date().toISOString(), righe: righeDaRifare })
+        if (rtConfig?.marca !== '3i' && !stampaRtConfermata) esitoStampaGenerico({ ok: false, error: 'Servizio locale non raggiungibile: ' + (e?.message || e) }, rtConfig?.marca, idScontrinoDb, { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare })
         if (rtConfig?.marca === '3i') annullaInvio(ticketScontrino)
-        if (rtConfig?.marca === '3i') esitoStampa3i({ esito: 'cassa_non_risponde' }, idScontrinoDb, { totale: info.totale, metodo: info.metodo, ora: new Date().toISOString(), righe: righeDaRifare })
+        if (rtConfig?.marca === '3i') esitoStampa3i({ esito: 'cassa_non_risponde' }, idScontrinoDb, { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare })
      
       }
     }
@@ -1698,6 +1724,7 @@ export default function CassaPage() {
           scontrino={scontrinoCorrente}
           onAnnulla={handleAnnullaChiusura}
           onSuccesso={handleSuccesso}
+          auto={rifacimentoAuto}
           cortesiaAbilitato={impostazioni.cortesiaAbilitato}
           marca={rtConfig?.marca}
           nonRiscossoAbilitato={impostazioni.nonRiscossoAbilitato}
@@ -2050,13 +2077,30 @@ export default function CassaPage() {
   )
 }
 
-  function ChiusuraModal({ scontrino, onAnnulla, onSuccesso, cortesiaAbilitato, marca, nonRiscossoAbilitato, fatturazioneAbilitato }) {
+  function ChiusuraModal({ scontrino, onAnnulla, onSuccesso, auto, cortesiaAbilitato, marca, nonRiscossoAbilitato, fatturazioneAbilitato }) {
   const [metodo, setMetodo] = useState('carta')
   const [datoCliente, setDatoCliente] = useState('')
   const [contanti, setContanti] = useState('')
   const [invio, setInvio] = useState('idle') // idle | sending | error
   const contantiCents = Math.round(parseFloat(contanti.replace(',', '.') || '0') * 100)
   const resto = (metodo === 'contanti' || metodo === 'cortesia') ? Math.max(0, contantiCents - scontrino.totale) : 0
+  // Rifacimento: si ripete la chiusura dell'originale senza chiedere niente.
+  // Il riferimento impedisce il doppio invio se React rimonta il componente.
+  const giaRifatto = useRef(false)
+  useEffect(() => {
+    if (!auto || giaRifatto.current) return
+    if (Date.now() - (auto.quando || 0) > 10000) return
+    giaRifatto.current = true
+    setInvio('sending')
+    const negozio = (() => { try { return JSON.parse(localStorage.getItem('sd_negozio') || '{}') } catch { return {} } })()
+    const metodoAuto = auto.metodo || 'carta'
+    const restoAuto = auto.resto || 0
+    const contattoAuto = auto.contatto || null
+    const emailDaInviare = (contattoAuto && contattoAuto.includes('@'))
+      ? { destinatario: contattoAuto.trim(), scontrino: { ...scontrino, metodo: metodoAuto, resto: restoAuto }, negozio }
+      : null
+    onSuccesso({ id: scontrino.id, totale: scontrino.totale, contatto: contattoAuto, metodo: metodoAuto, resto: restoAuto, emailDaInviare })
+  }, [auto])
 
   async function handleInvia() {
     const negozio = (() => { try { return JSON.parse(localStorage.getItem('sd_negozio') || '{}') } catch { return {} } })()

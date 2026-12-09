@@ -108,7 +108,7 @@ export default function StoricoPage() {
     if (s.statoRt === 'sostituito') return false
     // Dubbio appena nato, con l'avviso ancora davanti al cassiere: compare solo se
     // nessuno decide entro cinque minuti, cosi' nessun incasso resta nascosto.
-    if (s.statoRt === 'in_attesa' && Date.now() - new Date(s.timestamp).getTime() < ATTESA_DECISIONE) return false
+    if (s.statoRt === 'in_attesa' && Date.now() - new Date(s.timestamp).getTime() < 5 * 60 * 1000) return false
     const dataOk = filtroData ? s.timestamp?.startsWith(filtroData) : true
     const metodoOk = filtroMetodo === 'annullati' ? s.annullato : (!s.annullato && (filtroMetodo === 'tutti' || s.metodo === filtroMetodo))
     const testOk = ricerca
@@ -147,9 +147,6 @@ const nonEmessi = scontriniFiltrati.filter(x => !x.annullato && x.statoRt === 'n
 // Un "in_attesa" arriva fin qui solo se ha passato i cinque minuti senza risposta: e' un dubbio a tutti gli effetti.
 const daVerificare = scontriniFiltrati.filter(x => !x.annullato && (x.statoRt === 'da_verificare' || x.statoRt === 'in_attesa'))
 const somma = lista => lista.reduce((a, x) => a + (x.totale || 0), 0)
-// Quanto si aspetta la decisione del cassiere prima di mostrare comunque il dubbio:
-// serve per il caso in cui nessuno risponda mai (PC spento, browser chiuso).
-const ATTESA_DECISIONE = 5 * 60 * 1000
 
 async function eseguiChiusura() {
     // Ricarica gli scontrini freschi da Supabase PRIMA di calcolare i totali,
@@ -160,7 +157,7 @@ async function eseguiChiusura() {
     const scontriniDaChiudere = storicoFresco.filter(s => {
       // Dubbio ribattuto dal cassiere: fuori anche dai totali della chiusura.
       if (s.statoRt === 'sostituito') return false
-      if (s.statoRt === 'in_attesa' && Date.now() - new Date(s.timestamp).getTime() < ATTESA_DECISIONE) return false
+      if (s.statoRt === 'in_attesa' && Date.now() - new Date(s.timestamp).getTime() < 5 * 60 * 1000) return false
       const dataOk = filtroData ? s.timestamp?.startsWith(filtroData) : true
       const metodoOk = filtroMetodo === 'annullati' ? s.annullato : (!s.annullato && (filtroMetodo === 'tutti' || s.metodo === filtroMetodo))
       const testOk = ricerca

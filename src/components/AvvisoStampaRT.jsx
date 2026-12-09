@@ -45,7 +45,14 @@ export default function AvvisoStampaRT() {
   }
 
   function rifaiScontrino() {
-    try { sessionStorage.setItem(CHIAVE_DA_RIFARE, JSON.stringify({ righe: p.righe, idDb: p.idDb || null })) } catch (e) {}
+    try {
+      sessionStorage.setItem(CHIAVE_DA_RIFARE, JSON.stringify({
+        righe: p.righe,
+        idDb: p.idDb || null,
+        // Con questi la ristampa riparte da sola, col pagamento dell'originale.
+        chiusura: { metodo: p.metodo || 'carta', resto: p.resto || 0, contatto: p.contatto || null },
+      }))
+    } catch (e) {}
     rimuoviPrimoProblemaStampa()
     if (router.pathname === '/cassa') window.dispatchEvent(new Event(EVENTO_RIFAI_SCONTRINO))
     else router.push('/cassa')
