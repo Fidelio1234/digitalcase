@@ -1006,7 +1006,12 @@ export default function CassaPage() {
           const datiScontrino = { totale: info.totale, metodo: info.metodo, resto: info.resto || 0, contatto: info.contatto || null, ora: new Date().toISOString(), righe: righeDaRifare }
           // Il messaggio cambia a seconda di chi parla con la cassa (servizio sul PC,
           // canale dell'app, browser): si riconoscono tutte le forme di "non risponde".
-          const erroreDiRete = /raggiungibile|refused|econnrefused|ehostunreach|etimedout|unreachable|timeout|failed to (connect|fetch)|networkerror|network is|socket/i
+          // "nessun servizio" e "mai presa in carico" li scrive il rimbalzo via Supabase
+          // quando in negozio non c'e' nessuno che raccolga la richiesta (cervellino
+          // spento o senza rete). Senza, il programma proseguiva come se la cassa
+          // avesse risposto, la verifica 84F falliva e usciva "non verificabile":
+          // nessun avviso al cassiere, con la cassa che non aveva stampato niente.
+          const erroreDiRete = /raggiungibile|refused|econnrefused|ehostunreach|etimedout|unreachable|timeout|failed to (connect|fetch)|networkerror|network is|socket|nessun servizio|mai presa in carico/i
           if (rispostaScontrino?.ok === false && erroreDiRete.test(rispostaScontrino?.error || '')) {
             annullaInvio(ticketScontrino)
             esitoStampa3i({ esito: 'cassa_non_risponde', motivo: rispostaScontrino?.error }, idScontrinoDb, datiScontrino)
