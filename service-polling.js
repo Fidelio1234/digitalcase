@@ -21,7 +21,10 @@ try {
 } catch(e) {}
 
 const SUPABASE_URL = env.NEXT_PUBLIC_SUPABASE_URL
-const SUPABASE_KEY = env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+// Come in src/lib/supabase.js: la nuova se c'e', altrimenti la vecchia.
+// Un PC che non ha ancora la riga NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY nel suo
+// file di configurazione continua a lavorare con la chiave di prima.
+const SUPABASE_KEY = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const NEGOZIO_ID = env.NEXT_PUBLIC_NEGOZIO_ID
 const STAMPANTE_SERVICE = 'http://127.0.0.1:3002'
 // Ogni quanto si chiede a Supabase se c'e' una comanda da stampare.
