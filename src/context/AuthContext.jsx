@@ -27,6 +27,18 @@ export function AuthProvider({ children, negozioSlug }) {
       if (res.status === 401) {
         setUser(null)
         try { sessionStorage.removeItem('sd_user') } catch {}
+      } else if (res.ok) {
+        // Il PIN si digita una volta per turno: nelle ore successive si rientra
+        // da cookie e la sessione del negozio non verrebbe mai aperta. Si chiede
+        // solo quando manca davvero, non a ogni caricamento della pagina.
+        try {
+          const { data } = await supabase.auth.getSession()
+          if (!data?.session) {
+            const r = await fetch('/api/sessione-negozio', { credentials: 'same-origin' })
+            const d = await r.json().catch(() => ({}))
+            if (d?.sessione?.access_token) await supabase.auth.setSession(d.sessione)
+          }
+        } catch (e) { console.warn('Sessione del negozio non ripristinata:', e?.message || e) }
       }
     } catch {}
   }
