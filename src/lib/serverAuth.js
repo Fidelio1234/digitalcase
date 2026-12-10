@@ -67,6 +67,30 @@ function firma(testo) {
   return crypto.createHmac('sha256', segreto()).update('sess:' + testo).digest('base64url')
 }
 
+// Apre una sessione Supabase per il negozio, cosi' le richieste del browser
+// portano con se' chi sta chiedendo: il negozio_id sta nei dati interni
+// dell'utente, che solo la chiave segreta puo' scrivere.
+// La password non e' conservata da nessuna parte (ne' database ne' file):
+// si ricalcola ogni volta da AUTH_SEED e dall'id del negozio.
+// Ritorna null se qualcosa non va: chi chiama deve proseguire lo stesso.
+export async function sessioneNegozio(negozioId, slug) {
+  const seme = process.env.AUTH_SEED
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const chiave = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  if (!seme || !url || !chiave || !negozioId || !slug) return null
+  const password = crypto.createHmac('sha256', seme).update(negozioId).digest('hex')
+  const cliente = createClient(url, chiave, { auth: { persistSession: false, autoRefreshToken: false } })
+  const { data, error } = await cliente.auth.signInWithPassword({
+    email: slug + '@negozi.digitalcase.it',
+    password,
+  })
+  if (error || !data?.session) {
+    console.warn('Sessione Supabase non aperta per', slug + ':', error?.message || 'nessuna sessione')
+    return null
+  }
+  return { access_token: data.session.access_token, refresh_token: data.session.refresh_token }
+}
+
 export function creaToken({ uid, nid, role }) {
   const payload = Buffer.from(
     JSON.stringify({ uid, nid, role, exp: Date.now() + DURATA_SESSIONE * 1000 })

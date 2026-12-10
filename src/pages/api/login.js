@@ -1,5 +1,5 @@
 import {
-    supabaseAdmin, negozioDaSlug, verificaPin, pinFormatoValido, creaToken, cookieSessione,
+    supabaseAdmin, negozioDaSlug, verificaPin, pinFormatoValido, creaToken, cookieSessione, sessioneNegozio,
     limiteIp, MAX_TENTATIVI, BLOCCO_SECONDI,
   } from '@/lib/serverAuth'
   
@@ -55,9 +55,21 @@ import {
       }
   
       res.setHeader('Set-Cookie', cookieSessione(creaToken({ uid: u.id, nid: negozio.id, role: u.ruolo })))
+
+      // In piu', non al posto del cookie: se la sessione non si apre il cassiere
+      // entra lo stesso e tutto funziona come prima. Serve per arrivare, un
+      // domani, a policy che pretendano di sapere quale negozio sta chiedendo.
+      let sessione = null
+      try {
+        sessione = await sessioneNegozio(negozio.id, slug)
+      } catch (e) {
+        console.warn('api/login, sessione negozio:', e.message)
+      }
+
       return res.status(200).json({
         ok: true,
         user: { id: u.id, name: u.nome, role: u.ruolo, initials: u.nome.substring(0, 2).toUpperCase() },
+        sessione,
       })
     } catch (e) {
       console.error('api/login:', e.message)

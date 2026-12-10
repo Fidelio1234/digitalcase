@@ -97,7 +97,10 @@ export default function LoginPage() {
       sessionStorage.setItem('appena_loggato', '1')
       const redirect = sessionStorage.getItem('login_redirect') || '/cassa'
 sessionStorage.removeItem('login_redirect')
-router.replace(redirect)
+// Ricaricamento vero, non navigazione interna: con router.replace restava in
+// piedi il client Supabase creato prima del login, che parlava al database
+// senza dire quale negozio fosse. Ricaricando nasce con la sessione in mano.
+window.location.replace(redirect)
     } else {
       const newAttempts = attempts + 1
       setAttempts(newAttempts)

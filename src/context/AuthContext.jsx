@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react'
+import { supabase } from '@/lib/supabase'
 
 const AuthContext = createContext(null)
 
@@ -56,6 +57,15 @@ export function AuthProvider({ children, negozioSlug }) {
       if (!res.ok || !data.ok) return { ok: false, reason: data.reason || 'PIN errato' }
       setUser(data.user)
       sessionStorage.setItem('sd_user', JSON.stringify(data.user))
+
+      // Da qui in poi ogni richiesta al database porta con se' quale negozio
+      // sta chiedendo. Se non riesce non si blocca niente: le policy di oggi
+      // sono aperte e la cassa continua a lavorare esattamente come prima.
+      if (data.sessione?.access_token) {
+        try { await supabase.auth.setSession(data.sessione) }
+        catch (e) { console.warn('Sessione Supabase non impostata:', e?.message || e) }
+      }
+
       return { ok: true }
     } catch {
       return { ok: false, reason: 'Errore di rete' }
@@ -65,6 +75,9 @@ export function AuthProvider({ children, negozioSlug }) {
   function logout() {
     setUser(null)
     try { sessionStorage.removeItem('sd_user') } catch {}
+    // Chiude anche la sessione del negozio, altrimenti resterebbe valida
+    // su questo dispositivo dopo l'uscita del cassiere.
+    supabase.auth.signOut().catch(() => {})
     fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
   }
 
