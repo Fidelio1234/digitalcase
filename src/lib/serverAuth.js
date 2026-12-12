@@ -156,3 +156,49 @@ export function limiteIp(req, max = 30, finestraMs = 5 * 60 * 1000) {
   voce.n += 1
   return voce.n <= max
 }
+
+// ── Tessera Fidelity: sessione del cliente finale ────────────────────────────
+// Cookie separato da quello degli operatori: nome diverso, prefisso di firma
+// diverso, durata diversa. Un token di sessione operatore non vale come
+// tessera, e viceversa.
+export const COOKIE_CARD = 'dc_card'
+export const DURATA_CARD = 30 * 24 * 60 * 60 // 30 giorni
+
+function firmaCard(testo) {
+  return crypto.createHmac('sha256', segreto()).update('card:' + testo).digest('base64url')
+}
+
+export function creaTokenCard({ cid, nid }) {
+  const payload = Buffer.from(
+    JSON.stringify({ cid, nid, exp: Date.now() + DURATA_CARD * 1000 })
+  ).toString('base64url')
+  return `${payload}.${firmaCard(payload)}`
+}
+
+export function leggiSessioneCard(req) {
+  const token = req.cookies?.[COOKIE_CARD]
+  if (!token || typeof token !== 'string') return null
+  const [payload, sig] = token.split('.')
+  if (!payload || !sig) return null
+  const atteso = firmaCard(payload)
+  const a = Buffer.from(sig)
+  const b = Buffer.from(atteso)
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+  try {
+    const dati = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (!dati?.cid || !dati?.nid || typeof dati.exp !== 'number' || dati.exp < Date.now()) return null
+    return dati
+  } catch {
+    return null
+  }
+}
+
+export function cookieCard(token) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : ''
+  return `${COOKIE_CARD}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${DURATA_CARD}${secure}`
+}
+
+export function cookieCardCancella() {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : ''
+  return `${COOKIE_CARD}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`
+}
