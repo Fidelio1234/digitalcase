@@ -89,7 +89,7 @@ export function AuthProvider({ children, negozioSlug }) {
     try { sessionStorage.removeItem('sd_user') } catch {}
     // Chiude anche la sessione del negozio, altrimenti resterebbe valida
     // su questo dispositivo dopo l'uscita del cassiere.
-    supabase.auth.signOut().catch(() => {})
+    supabase.auth.signOut({ scope: 'local' }).catch(() => {})
     fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {})
   }
 
