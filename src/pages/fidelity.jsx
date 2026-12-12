@@ -96,34 +96,51 @@ export default function FidelityPage() {
       return
     }
 
-    // Genera codice univoco per negozio (riprova se collisione)
-    let codice = null
-    for (let tentativo = 0; tentativo < 10; tentativo++) {
-      const candidato = generaStringa(CHARSET_CODICE, 4)
-      const esiste = clienti.some(c => c.codice_cliente === candidato)
-      if (!esiste) { codice = candidato; break }
-    }
-    if (!codice) { setErrore('Errore generazione codice, riprova'); return }
-
-    const password = generaStringa(CHARSET_PASSWORD, 6)
-
-    const { data, error } = await supabase
-      .from('fidelity_clienti')
-      .insert({
-        negozio_id: NEGOZIO_ID,
-        codice_cliente: codice,
-        nome: form.nome.trim(),
-        cognome: form.cognome.trim(),
-        data_nascita: form.data_nascita || null,
-        password,
+    // Codice e password li genera il server: il codice e' controllato contro il
+    // database (non contro la lista gia' caricata nel browser, che puo' essere
+    // vecchia) e la password non viene mai salvata in chiaro.
+    let d
+    try {
+      const r = await fetch('/api/fidelity-cliente', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          azione: 'crea',
+          nome: form.nome.trim(),
+          cognome: form.cognome.trim(),
+          data_nascita: form.data_nascita || null,
+        }),
       })
-      .select()
-      .single()
-
-    if (error) { setErrore('Errore salvataggio: ' + error.message); return }
+      d = await r.json().catch(() => ({}))
+      if (!r.ok || !d || !d.cliente) { setErrore((d && d.errore) || 'Errore salvataggio'); return }
+    } catch (e) {
+      setErrore('Connessione non riuscita, riprova')
+      return
+    }
 
     await caricaClienti()
-    setModal(data) // mostro subito codice+password generati
+    // La password in chiaro esiste solo in questo istante: il riquadro la mostra
+    // una volta sola, poi non e' piu' recuperabile da nessuno.
+    setModal({ ...d.cliente, password: d.password, indirizzo: d.indirizzo })
+  }
+
+  // Il cliente ha dimenticato la password: non si puo' rileggere, se ne fa una nuova.
+  async function rigeneraPassword(cliente) {
+    try {
+      const r = await fetch('/api/fidelity-cliente', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ azione: 'rigenera', clienteId: cliente.id }),
+      })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok || !d || !d.password) { showToast((d && d.errore) || 'Password non rigenerata'); return }
+      await caricaClienti()
+      setModal({ ...cliente, password: d.password, indirizzo: d.indirizzo, rigenerata: true })
+    } catch (e) {
+      showToast('Connessione non riuscita, riprova')
+    }
   }
 
   async function toggleAttivo(cliente) {
@@ -307,8 +324,12 @@ export default function FidelityPage() {
                 <div style={{ fontSize: '0.80rem', color:'var(--dc-forte)', marginTop: 2, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                   <span>Codice: <strong style={{ color: 'var(--dc-verde)' }}>{c.codice_cliente}</strong></span>
                   <span>·</span>
-                  <span onClick={() => setShowPwd(s => ({ ...s, [c.id]: !s[c.id] }))} style={{ cursor: 'pointer' }}>
-                    Password: <strong style={{ color: 'var(--dc-verde)' }}>{showPwd[c.id] ? c.password : '••••••'}</strong> {showPwd[c.id] ? '🙈' : '👁'}
+                  <span
+                    onClick={() => rigeneraPassword(c)}
+                    title="Genera una password nuova e la mostra una volta sola"
+                    style={{ cursor: 'pointer', color: 'var(--dc-verde)' }}
+                  >
+                    🔑 Nuova password
                   </span>
                   <span>·</span>
                   <span>🎯 {c.punti} punti</span>
@@ -384,7 +405,7 @@ export default function FidelityPage() {
           <div onClick={e => e.stopPropagation()} style={{ background: 'var(--dc-surface)', borderRadius: 16, padding: 28, width: '100%', maxWidth: 380, border: '1px solid var(--dc-verde)', textAlign: 'center' }}>
             <div style={{ fontSize: '2rem', marginBottom: 10 }}>✓</div>
             <div style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: 4 }}>{modal.nome} {modal.cognome}</div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--dc-muted)', marginBottom: 20 }}>Card fidelity creata</div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--dc-muted)', marginBottom: 20 }}>{modal.rigenerata ? 'Password rigenerata' : 'Card fidelity creata'}</div>
 
             <div style={{ background: 'var(--dc-bg)', borderRadius: 12, padding: 16, marginBottom: 20 }}>
               <div style={{ fontSize: '0.7rem', color: 'var(--dc-muted)', letterSpacing: 1, marginBottom: 4 }}>CODICE CLIENTE</div>
@@ -393,8 +414,11 @@ export default function FidelityPage() {
               <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--dc-verde)', letterSpacing: 2 }}>{modal.password}</div>
             </div>
 
+            <div style={{ fontSize: '0.75rem', color: 'var(--dc-ambra)', marginBottom: 10, lineHeight: 1.5, fontWeight: 700 }}>
+              ⚠️ Annota la password adesso: non sarà più visibile a nessuno, nemmeno a te.
+            </div>
             <div style={{ fontSize: '0.75rem', color: 'var(--dc-muted)', marginBottom: 20, lineHeight: 1.5 }}>
-              Comunica questi dati al cliente: dovrà accedere su <strong style={{ color: 'var(--dc-text)' }}>fidelity.digitalcase.it</strong> per generare il suo QR code.
+              Comunica questi dati al cliente: dovrà accedere su <strong style={{ color: 'var(--dc-text)' }}>{modal.indirizzo || 'fidelity.digitalcase.it'}</strong> per generare il suo QR code.
             </div>
 
             <button onClick={() => setModal(null)} style={{ padding: '10px 24px', borderRadius: 10, border: 'none', background: 'var(--dc-verde)', color: 'var(--dc-bg)', fontWeight: 700, cursor: 'pointer', width: '100%' }}>
