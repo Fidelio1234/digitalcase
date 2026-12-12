@@ -31,13 +31,16 @@ export default function CardClienteFidelity() {
 
 
 
-  // 2. Se c'è una sessione salvata, ricarica il cliente (per avere i punti aggiornati)
+  // 2. Se c'è un cookie di tessera valido, è il server a dirci di chi è e quanti punti ha.
+  //    Il browser non legge più quella tabella: non ha modo di vedere altri clienti.
   useEffect(() => {
     if (!negozioId) return
-    const salvato = localStorage.getItem('fidelity_cliente_id')
-    if (!salvato) return
-    supabase.from('fidelity_clienti').select('*').eq('id', salvato).eq('negozio_id', negozioId).single()
-      .then(({ data }) => { if (data) setCliente(data) })
+    let vivo = true
+    fetch('/api/card-dati', { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (vivo && d && d.cliente) setCliente(d.cliente) })
+      .catch(() => {})
+    return () => { vivo = false }
   }, [negozioId])
 
   // 3. Controlla avviso soglia dopo che cliente e negozio sono caricati
@@ -75,23 +78,35 @@ export default function CardClienteFidelity() {
     setErrore('')
     if (!form.codice.trim() || !form.password.trim()) { setErrore('Inserisci codice e password'); return }
     setLoadingLogin(true)
-    const { data, error } = await supabase
-      .from('fidelity_clienti')
-      .select('*')
-      .eq('negozio_id', negozioId)
-      .eq('codice_cliente', form.codice.trim().toUpperCase())
-      .eq('password', form.password.trim())
-      .eq('attivo', true)
-      .maybeSingle()
-    setLoadingLogin(false)
-
-    if (error || !data) { setErrore('Codice o password non corretti'); return }
-    localStorage.setItem('fidelity_cliente_id', data.id)
-    setCliente(data)
+    try {
+      const r = await fetch('/api/card-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          slug,
+          codice: form.codice.trim(),
+          password: form.password.trim(),
+        }),
+      })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok || !d || !d.cliente) {
+        setErrore((d && d.errore) || 'Codice o password non corretti')
+        return
+      }
+      setCliente(d.cliente)
+      setForm({ codice: '', password: '' })
+    } catch (e) {
+      setErrore('Connessione non riuscita, riprova')
+    } finally {
+      setLoadingLogin(false)
+    }
   }
 
-  function logout() {
-    localStorage.removeItem('fidelity_cliente_id')
+  async function logout() {
+    try {
+      await fetch('/api/card-logout', { method: 'POST', credentials: 'same-origin' })
+    } catch (e) {}
     setCliente(null)
     setForm({ codice: '', password: '' })
   }
