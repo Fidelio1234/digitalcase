@@ -267,6 +267,17 @@ export default function CassaPage() {
   // per tutto il servizio. Ora si chiede solo quanti sono (head: true).
   useEffect(() => {
     if (!NEGOZIO_ID) return
+    // Si chiede solo per i moduli che il negozio ha davvero attivi: le condizioni
+    // sono le stesse che decidono se il pulsante si vede (vedi piu' sotto nel JSX).
+    const vuoiTavoli = impostazioni.tavoliAbilitati !== false
+    const vuoiAsporto = !!impostazioni.asportoAbilitato
+    const vuoiAgenda = !!impostazioni.agendaAbilitato
+    if (!vuoiTavoli && !vuoiAsporto && !vuoiAgenda) {
+      setTavoliOccupati(0)
+      setAsportiAperti(0)
+      setPrenotazioniOggi(0)
+      return
+    }
     let vivo = true
     const nascosta = () => typeof document !== 'undefined' && document.hidden
 
@@ -274,12 +285,18 @@ export default function CassaPage() {
       if (nascosta()) return
       const oggi = new Date().toISOString().split('T')[0]
       const [tav, asp, pre] = await Promise.all([
-        supabase.from('tavoli').select('numero', { count: 'exact', head: true })
-          .eq('negozio_id', NEGOZIO_ID).eq('stato', 'occupato'),
-        supabase.from('asporti').select('id', { count: 'exact', head: true })
-          .eq('negozio_id', NEGOZIO_ID).eq('stato', 'aperto'),
-        supabase.from('prenotazioni').select('id', { count: 'exact', head: true })
-          .eq('negozio_id', NEGOZIO_ID).eq('data', oggi).eq('stato', 'prenotato'),
+        vuoiTavoli
+          ? supabase.from('tavoli').select('numero', { count: 'exact', head: true })
+              .eq('negozio_id', NEGOZIO_ID).eq('stato', 'occupato')
+          : Promise.resolve(null),
+        vuoiAsporto
+          ? supabase.from('asporti').select('id', { count: 'exact', head: true })
+              .eq('negozio_id', NEGOZIO_ID).eq('stato', 'aperto')
+          : Promise.resolve(null),
+        vuoiAgenda
+          ? supabase.from('prenotazioni').select('id', { count: 'exact', head: true })
+              .eq('negozio_id', NEGOZIO_ID).eq('data', oggi).eq('stato', 'prenotato')
+          : Promise.resolve(null),
       ])
       if (!vivo) return
       setTavoliOccupati(tav?.count || 0)
@@ -296,7 +313,7 @@ export default function CassaPage() {
       clearInterval(interval)
       document.removeEventListener('visibilitychange', alRitorno)
     }
-  }, [NEGOZIO_ID])
+  }, [NEGOZIO_ID, impostazioni.tavoliAbilitati, impostazioni.asportoAbilitato, impostazioni.agendaAbilitato])
 
 
 
