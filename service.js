@@ -7,6 +7,9 @@ const http = require('http')
 const net = require('net')
 const fs = require('fs')
 
+// Silenzio dalla cassa EDIT che fa considerare conclusa una risposta (ms).
+const QUIETE_EDIT = 300
+
 // ─── CONFIGURAZIONE (.env.local) ──────────────────────────────────────────────
 let env = {}
 try {
@@ -248,6 +251,77 @@ async function inviaRCH(ip, porta, comandi) {
 const fsLog = require('fs')
 const pathLog = require('path')
 const LOG_RT = pathLog.join(__dirname, 'service-rt.log')
+// ───────────────── EDIT (E.D.It) ─────────────────
+// Protocollo Xon/Xoff su TCP, porta 8000. Tre differenze dalle 3i, tutte
+// verificate su una Zero Top vera il 17/12/2026:
+//   1. nessun terminatore: il comando si manda nudo ("41F", non "41F\r")
+//   2. la risposta arriva DENTRO al canale aperto, non alla chiusura
+//   3. mentre stampa la cassa non risponde e i comandi inviati si PERDONO
+//      senza errore: dopo ogni stampa si ritenta finche' torna a rispondere.
+async function inviaEDITRaw(ip, porta, comando, attesa, quiete) {
+  return new Promise((resolve, reject) => {
+    const client = new net.Socket()
+    let risposta = ''
+    let chiuso = false
+    const fine = () => {
+      if (chiuso) return
+      chiuso = true
+      client.destroy()
+      resolve(risposta)
+    }
+    client.setTimeout(12000)
+    // La cassa EDIT risponde in pochi millisecondi, ma il protocollo non ha
+    // terminatore: non si sa quando la risposta e finita. Con "quiete" si
+    // chiude dopo un attimo di silenzio dall ultimo byte, invece di aspettare
+    // sempre il tempo pieno. Senza "quiete" (comando di vendita) nulla cambia:
+    // il tempo pieno resta, perche a quel comando la cassa non risponde.
+    let timerFine = null
+    const programmaFine = (ms) => {
+      if (timerFine) clearTimeout(timerFine)
+      timerFine = setTimeout(fine, ms)
+    }
+    client.connect(parseInt(porta || 8000), ip, () => {
+      client.write(comando)
+      programmaFine(attesa || 2500)
+    })
+    client.on('data', d => { risposta += d.toString(); if (quiete) programmaFine(quiete) })
+    client.on('close', fine)
+    client.on('timeout', () => { chiuso = true; client.destroy(); reject(new Error('Timeout cassa EDIT')) })
+    client.on('error', err => {
+      if (chiuso) return
+      chiuso = true
+      client.destroy()
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') resolve(risposta)
+      else reject(new Error('Cassa EDIT non raggiungibile (' + err.code + ')'))
+    })
+  })
+}
+
+// Legge un valore di stato (41F matricola, 42F ultimo doc, 43F ultima
+// chiusura, 45F corrispettivo giornaliero, 48F stato macchina).
+// La risposta ha forma <eco comando><valore>, es. 41F6B004568.
+async function statoEDIT(ip, porta, comando) {
+  const r = await inviaEDITRaw(ip, porta, comando, 2500, QUIETE_EDIT)
+  const i = r.indexOf(comando)
+  const grezzo = i >= 0 ? r.slice(i + comando.length) : r
+  return grezzo.replace(/\0/g, '').trim()
+}
+
+// Dopo una stampa aspetta che il contatore indicato cambi valore.
+// Serve perche' la cassa tace per tutta la durata della stampa: una
+// chiusura puo' superare i 12 secondi.
+async function attendiCambioEDIT(ip, porta, comando, valorePrima, secondiMax) {
+  const scadenza = Date.now() + (secondiMax || 45) * 1000
+  while (Date.now() < scadenza) {
+    await new Promise(r => setTimeout(r, 2000))
+    try {
+      const ora = await statoEDIT(ip, porta, comando)
+      if (ora && ora !== valorePrima) return ora
+    } catch (e) { /* sta ancora stampando: si riprova */ }
+  }
+  return null
+}
+
 function logRT(riga) {
   try {
     if (fsLog.existsSync(LOG_RT) && fsLog.statSync(LOG_RT).size > 1000000) fsLog.renameSync(LOG_RT, LOG_RT + '.old')
@@ -351,6 +425,72 @@ const server = http.createServer(async (req, res) => {
           const cmds = azione === 'chiusura_fiscale' ? ['z', '1F', 'c'] : ['x', '1F', 'c']
           const risposta = await inviaTCP3i(ip, porta || 1723, cmds)
           risultato = { ok: true, risposta }
+        } else if (marca === 'edit') {
+          // ATTENZIONE: su EDIT 1F e' la CHIUSURA FISCALE e 1f (minuscola) la
+          // lettura giornaliera. Mai riusare la sequenza 3i ['x','1F','c']:
+          // z, x e c qui vengono ignorati e resterebbe solo 1F, cioe' una Z vera.
+          const pEdit = porta || 8000
+          if (azione === 'ping') {
+            const matricola = await statoEDIT(ip, pEdit, '41F')
+            if (!matricola) throw new Error('La cassa EDIT non risponde')
+            risultato = { ok: true, risposta: matricola }
+          } else if (azione === 'lettura_x') {
+            await inviaEDITRaw(ip, pEdit, '1f', 1500)
+            const vivo = await attendiCambioEDIT(ip, pEdit, '48F', '', 45)
+            risultato = { ok: true, risposta: vivo ? 'LETTURA OK' : 'LETTURA INVIATA' }
+          } else if (azione === 'chiusura_fiscale') {
+            const chiusuraPrima = await statoEDIT(ip, pEdit, '43F')
+            await inviaEDITRaw(ip, pEdit, '1F', 1500)
+            const chiusuraDopo = await attendiCambioEDIT(ip, pEdit, '43F', chiusuraPrima, 90)
+            if (!chiusuraDopo) throw new Error('Chiusura EDIT non confermata: controllare la cassa')
+            risultato = { ok: true, risposta: 'CHIUSURA ' + chiusuraDopo }
+          } else {
+            const comandoEdit = dati?.cmd || ''
+            if (!comandoEdit) throw new Error('Comando RT mancante')
+            // Comandi EDIT di sola lettura o ristampa: NON emettono un documento
+            // commerciale, quindi il progressivo 42F resta fermo. La conferma si
+            // cerca sul ritorno in vita della cassa (48F), come per la lettura X.
+            // Letture MF/GE: manuale Xon-Xoff EDIT par. 3.7. Ristampa 199F: XML7 par. 15.
+            const SOLO_LETTURA_EDIT = ['1f', '2f', '3f', '2F', '3F',
+  // comandi di stato: domande alla cassa, non emettono nessun documento
+  '41F', '42F', '43F', '44F', '45F', '46F', '47F', '48F',
+  '181F', '182F', '183F', '184F', '191F', '192F', '199F']
+            const codaEdit = (comandoEdit.match(/\d+[Ff]$/) || [''])[0]
+            const soloLettura = SOLO_LETTURA_EDIT.indexOf(codaEdit) !== -1
+            if (soloLettura) {
+              // Per i comandi di stato la risposta della cassa E il dato richiesto:
+              // va riportata tale e quale. Con la quiete si chiude appena la cassa
+              // ha finito di parlare, invece di aspettare il tempo pieno.
+              // Le domande di stato EDIT: il 46F risponde senza eco e con byte nulli
+              // davanti, che trim() non toglie. Vanno tolti prima di giudicare.
+              const STATO_EDIT = ['41F', '42F', '43F', '44F', '45F', '46F', '47F', '48F']
+              const grezzoEdit = await inviaEDITRaw(ip, pEdit, comandoEdit, 1500, QUIETE_EDIT)
+              const rispEdit = (grezzoEdit || '').replace(/\u0000/g, '')
+              if (rispEdit.trim() !== '') {
+                logRT('edit ' + ip + ':' + pEdit + ' lettura ' + comandoEdit + ' ok')
+                risultato = { ok: true, risposta: rispEdit }
+              } else if (STATO_EDIT.indexOf(codaEdit) !== -1) {
+                // Una domanda di stato che tace non parlera aspettando: si risponde
+                // subito, invece di tenere occupato il ponte per minuti.
+                logRT('edit ' + ip + ':' + pEdit + ' lettura ' + comandoEdit + ' muta')
+                risultato = { ok: true, risposta: 'NESSUNA RISPOSTA' }
+              } else {
+                // Comando che stampa (1f, 199F...): si controlla solo che la cassa torni
+                // viva. 35 tentativi da 2 s stanno dentro i 90 s di attesa del ponte.
+                const vivo = await attendiCambioEDIT(ip, pEdit, '48F', '', 35)
+                logRT('edit ' + ip + ':' + pEdit + ' lettura ' + comandoEdit + (vivo ? ' eseguita' : ' senza risposta'))
+                risultato = { ok: true, risposta: vivo ? 'ESEGUITO' : 'INVIATO' }
+              }
+            } else {
+              const docPrima = await statoEDIT(ip, pEdit, '42F')
+              await inviaEDITRaw(ip, pEdit, comandoEdit, 1500)
+              const docDopo = await attendiCambioEDIT(ip, pEdit, '42F', docPrima, 45)
+              if (!docDopo) throw new Error('La cassa EDIT non conferma il documento: verificare lo scontrino')
+              const totale = await statoEDIT(ip, pEdit, '45F')
+              logRT('edit ' + ip + ':' + pEdit + ' doc ' + docPrima + '->' + docDopo + ' giornaliero=' + totale)
+              risultato = { ok: true, risposta: 'DOC ' + docDopo }
+            }
+          }
         } else {
           let comando = dati?.cmd || ''
           if (!comando && azione) {

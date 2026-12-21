@@ -13,6 +13,12 @@ import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useNegozioId } from '@/hooks/useNegozioId'
 
+// Porta TCP tipica di ogni marca. Serve solo come proposta quando si
+// sceglie la marca qui nel pannello: una porta gia scritta a mano non
+// viene toccata finche la marca resta quella.
+// 8000 EDIT verificata il 17/12/2026 sulla Zero Top.
+const PORTE_RT = { '3i': '1723', ditron: '1471', rch: '80', edit: '8000' }
+
 // Aliquote IVA standard Ditron (configurabili sulla cassa)
 const IVA_DITRON_DEFAULT = [
   { indice: 1, descrizione: 'IVA 4%', valore: 4 },
@@ -122,12 +128,13 @@ export default function ImpostazioniRT({ reparti, onSave, showToast }) {
           <label style={{fontSize:'0.72rem', color:'var(--dc-muted)', letterSpacing:1, display:'block', marginBottom:4}}>MARCA RT</label>
           <select
             value={config.marca}
-            onChange={e => setConfig(c => ({...c, marca: e.target.value}))}
+            onChange={e => setConfig(c => ({...c, marca: e.target.value, porta: PORTE_RT[e.target.value] || c.porta}))}
             style={{width:'100%', background:'var(--dc-surface)', border:'1px solid var(--dc-border)', borderRadius:8, padding:'8px 12px', color:'var(--dc-text)', fontSize:'0.85rem'}}
           >
             <option value="ditron">Ditron</option>
             <option value="rch">RCH Print!F/RT</option>
             <option value="3i">3i Solution RT</option>
+            <option value="edit">E.D.It</option>
           </select>
         </div>
         {config.marca === '3i' && (

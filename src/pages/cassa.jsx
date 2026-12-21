@@ -906,8 +906,9 @@ export default function CassaPage() {
     let stampaRtConfermata = false // RCH/Ditron: true dopo che la cassa ha accettato lo scontrino principale
     if (rtConfig?.attivo && rtConfig?.ip && scontrinoCorrente?.righe?.length > 0) {
       try {
-        if (rtConfig.marca === '3i') {
-          // 3i Solution — TCP/IP XON/XOFF
+        if (rtConfig.marca === '3i' || rtConfig.marca === 'edit') {
+          // 3i Solution e E.D.It — stesso dialetto XON/XOFF (origine Sarema).
+          // Le differenze fra le due marche sono marcate qui sotto una per una.
           let cmd = ''
           const mappatura = rtMappatura || {}
 
@@ -961,9 +962,11 @@ export default function CassaPage() {
           if (info.metodo === 'carta') {
             cmd += '3T'
           } else if (info.metodo === 'nonriscosso') {
-            cmd += '102T'   // Non Riscosso beni (Glovo): chiude senza incasso, niente cassetto
+            // 3i: 102T. Su EDIT Zero Top il non riscosso e' la forma 2 (T.Vari):
+            // 102T e 104T sono estensioni 3i e sulle EDIT non esistono.
+            cmd += rtConfig.marca === 'edit' ? '2T' : '102T'
           } else if (info.metodo === 'seguefattura') {
-            cmd += '104T'   // Segue fattura: documento commerciale legato a fattura, niente doppia IVA
+            cmd += rtConfig.marca === 'edit' ? '2T' : '104T'
           } else if (info.metodo === 'cortesia' || info.metodo === 'contanti') {
 
 
@@ -984,8 +987,11 @@ export default function CassaPage() {
 
 
 
-          ticketScontrino = registraInvio() // fissa SUBITO il numero che la cassa dovra' raggiungere
-          const rispostaScontrino = await callRT('3i', { ip: rtConfig.ip, porta: rtConfig.porta || 9600, azione: 'raw', dati: { cmd } }, rtConfig.serviceIp)
+          // Il ticket a numero crescente serve alla verifica 84F, che e' solo delle 3i:
+          // su EDIT la conferma la da' il service confrontando 42F prima e dopo.
+          if (rtConfig.marca === '3i') ticketScontrino = registraInvio()
+          const portaRt = rtConfig.porta || (rtConfig.marca === 'edit' ? 8000 : 9600)
+          const rispostaScontrino = await callRT(rtConfig.marca, { ip: rtConfig.ip, porta: portaRt, azione: 'raw', dati: { cmd } }, rtConfig.serviceIp)
 
           // Stampa scontrino di cortesia se richiesto (cortesia o carta con modulo abilitato)
           console.log('metodo:', info.metodo, 'cortesiaAbilitato:', impostazioni.cortesiaAbilitato)
@@ -1009,7 +1015,7 @@ export default function CassaPage() {
             for (let tentativo = 0; tentativo < 10; tentativo++) {
               await new Promise(r => setTimeout(r, 1500))
               try {
-                rispostaCortesia = await callRT('3i', { ip: rtConfig.ip, porta: rtConfig.porta || 9600, azione: 'raw', dati: { cmd: cmdCortesia } }, rtConfig.serviceIp)
+                rispostaCortesia = await callRT(rtConfig.marca, { ip: rtConfig.ip, porta: portaRt, azione: 'raw', dati: { cmd: cmdCortesia } }, rtConfig.serviceIp)
                 if (rispostaCortesia?.ok !== false) break
               } catch (e) {
                 console.log(`🧾 Tentativo ${tentativo + 1} cortesia 3i fallito, riprovo...`, e.message)
@@ -1029,7 +1035,11 @@ export default function CassaPage() {
           // avesse risposto, la verifica 84F falliva e usciva "non verificabile":
           // nessun avviso al cassiere, con la cassa che non aveva stampato niente.
           const erroreDiRete = /raggiungibile|refused|econnrefused|ehostunreach|etimedout|unreachable|timeout|failed to (connect|fetch)|networkerror|network is|socket|nessun servizio|mai presa in carico/i
-          if (rispostaScontrino?.ok === false && erroreDiRete.test(rispostaScontrino?.error || '')) {
+          if (rtConfig.marca === 'edit') {
+            // Su EDIT il service ha gia' verificato il documento con 42F: se risponde
+            // ok, lo scontrino e' uscito davvero. Niente verifica 84F, che e' 3i.
+            if (!esitoStampaGenerico(rispostaScontrino, 'edit', idScontrinoDb, datiScontrino)) return
+          } else if (rispostaScontrino?.ok === false && erroreDiRete.test(rispostaScontrino?.error || '')) {
             annullaInvio(ticketScontrino)
             esitoStampa3i({ esito: 'cassa_non_risponde', motivo: rispostaScontrino?.error }, idScontrinoDb, datiScontrino)
           } else {

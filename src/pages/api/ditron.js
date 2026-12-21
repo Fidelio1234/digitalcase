@@ -280,11 +280,133 @@ async function inviaTCP(ip, porta, comando, marca = 'ditron') {
   })
 }
 
+// ───────── E.D.It: stesso driver del service.js ─────────
+// Canale Xon/Xoff su TCP (porta 8000), comando SENZA terminatore, risposta
+// dentro al canale aperto. Durante la stampa la cassa tace e i comandi si
+// perdono: dopo ogni stampa si ritenta finche' il contatore cambia.
+// Silenzio dalla cassa EDIT che fa considerare conclusa una risposta (ms).
+const QUIETE_EDIT = 300
+
+function inviaEDITApi(ip, porta, comando, attesa, quiete) {
+  const net = require('net')
+  return new Promise((resolve, reject) => {
+    const client = new net.Socket()
+    let risposta = ''
+    let chiuso = false
+    const fine = () => { if (chiuso) return; chiuso = true; client.destroy(); resolve(risposta) }
+    client.setTimeout(12000)
+    // La cassa EDIT risponde in pochi millisecondi, ma il protocollo non ha
+    // terminatore: non si sa quando la risposta e finita. Con "quiete" si
+    // chiude dopo un attimo di silenzio dall ultimo byte, invece di aspettare
+    // sempre il tempo pieno. Senza "quiete" (comando di vendita) nulla cambia:
+    // il tempo pieno resta, perche a quel comando la cassa non risponde.
+    let timerFine = null
+    const programmaFine = (ms) => {
+      if (timerFine) clearTimeout(timerFine)
+      timerFine = setTimeout(fine, ms)
+    }
+    client.connect(parseInt(porta) || 8000, ip, () => {
+      client.write(comando)
+      programmaFine(attesa || 2500)
+    })
+    client.on('data', d => { risposta += d.toString(); if (quiete) programmaFine(quiete) })
+    client.on('close', fine)
+    client.on('timeout', () => { chiuso = true; client.destroy(); reject(new Error('Timeout cassa EDIT')) })
+    client.on('error', err => {
+      if (chiuso) return
+      chiuso = true
+      client.destroy()
+      if (err.code === 'ECONNRESET' || err.code === 'EPIPE') resolve(risposta)
+      else reject(new Error('Cassa EDIT non raggiungibile (' + err.code + ')'))
+    })
+  })
+}
+
+async function statoEDITApi(ip, porta, comando) {
+  const r = await inviaEDITApi(ip, porta, comando, 2500, QUIETE_EDIT)
+  const i = r.indexOf(comando)
+  return (i >= 0 ? r.slice(i + comando.length) : r).replace(/\0/g, '').trim()
+}
+
+async function attendiEDITApi(ip, porta, comando, prima, secondiMax) {
+  const scadenza = Date.now() + (secondiMax || 45) * 1000
+  while (Date.now() < scadenza) {
+    await new Promise(r => setTimeout(r, 2000))
+    try {
+      const ora = await statoEDITApi(ip, porta, comando)
+      if (ora && ora !== prima) return ora
+    } catch (e) { /* sta ancora stampando */ }
+  }
+  return null
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metodo non consentito' })
 
   const { ip, porta = 1471, azione, dati, marca = 'ditron', modalita = 'MF' } = req.body
   if (!ip) return res.status(400).json({ error: 'IP mancante' })
+  // E.D.It: percorso dedicato, prima dello switch delle altre marche.
+  if (marca === 'edit') {
+    const pEdit = parseInt(porta) || 8000
+    try {
+      if (azione === 'ping') {
+        const matricola = await statoEDITApi(ip, pEdit, '41F')
+        if (!matricola) throw new Error('La cassa EDIT non risponde')
+        return res.status(200).json({ ok: true, risposta: matricola })
+      }
+      if (azione === 'lettura_x') {
+        await inviaEDITApi(ip, pEdit, '1f', 1500)
+        return res.status(200).json({ ok: true, risposta: 'LETTURA INVIATA' })
+      }
+      if (azione === 'chiusura_fiscale') {
+        const chiusuraPrima = await statoEDITApi(ip, pEdit, '43F')
+        await inviaEDITApi(ip, pEdit, '1F', 1500)
+        const chiusuraDopo = await attendiEDITApi(ip, pEdit, '43F', chiusuraPrima, 90)
+        if (!chiusuraDopo) throw new Error('Chiusura EDIT non confermata: controllare la cassa')
+        return res.status(200).json({ ok: true, risposta: 'CHIUSURA ' + chiusuraDopo })
+      }
+      const cmdEdit = dati?.cmd || ''
+      if (!cmdEdit) throw new Error('Comando RT mancante')
+      // Comandi EDIT di sola lettura o ristampa: NON emettono un documento
+      // commerciale, quindi il progressivo 42F resta fermo. La conferma si
+      // cerca sul ritorno in vita della cassa (48F), come per la lettura X.
+      // Letture MF/GE: manuale Xon-Xoff EDIT par. 3.7. Ristampa 199F: XML7 par. 15.
+      const SOLO_LETTURA_EDIT = ['1f', '2f', '3f', '2F', '3F',
+  // comandi di stato: domande alla cassa, non emettono nessun documento
+  '41F', '42F', '43F', '44F', '45F', '46F', '47F', '48F',
+  '181F', '182F', '183F', '184F', '191F', '192F', '199F']
+      const codaEdit = (cmdEdit.match(/\d+[Ff]$/) || [''])[0]
+      const soloLettura = SOLO_LETTURA_EDIT.indexOf(codaEdit) !== -1
+      if (soloLettura) {
+        // Per i comandi di stato la risposta della cassa E il dato richiesto.
+        // Il 46F risponde senza eco e con byte nulli davanti, che trim() non toglie.
+        const STATO_EDIT = ['41F', '42F', '43F', '44F', '45F', '46F', '47F', '48F']
+        const grezzoEdit = await inviaEDITApi(ip, pEdit, cmdEdit, 1500, QUIETE_EDIT)
+        const rispEdit = (grezzoEdit || '').replace(/\u0000/g, '')
+        if (rispEdit.trim() !== '') {
+          console.log('EDIT ' + ip + ':' + pEdit + ' lettura ' + cmdEdit + ' ok')
+          return res.status(200).json({ ok: true, risposta: rispEdit })
+        }
+        if (STATO_EDIT.indexOf(codaEdit) !== -1) {
+          // Una domanda di stato che tace non parlera aspettando.
+          console.log('EDIT ' + ip + ':' + pEdit + ' lettura ' + cmdEdit + ' muta')
+          return res.status(200).json({ ok: true, risposta: 'NESSUNA RISPOSTA' })
+        }
+        const vivo = await attendiEDITApi(ip, pEdit, '48F', '', 35)
+        console.log('EDIT ' + ip + ':' + pEdit + ' lettura ' + cmdEdit + (vivo ? ' eseguita' : ' senza risposta'))
+        return res.status(200).json({ ok: true, risposta: vivo ? 'ESEGUITO' : 'INVIATO' })
+      }
+      const docPrima = await statoEDITApi(ip, pEdit, '42F')
+      await inviaEDITApi(ip, pEdit, cmdEdit, 1500)
+      const docDopo = await attendiEDITApi(ip, pEdit, '42F', docPrima, 45)
+      if (!docDopo) throw new Error('La cassa EDIT non conferma il documento: verificare lo scontrino')
+      console.log('EDIT ' + ip + ':' + pEdit + ' doc ' + docPrima + ' -> ' + docDopo)
+      return res.status(200).json({ ok: true, risposta: 'DOC ' + docDopo })
+    } catch (e) {
+      return res.status(200).json({ ok: false, error: e.message })
+    }
+  }
+
 
   try {
     let comando = ''

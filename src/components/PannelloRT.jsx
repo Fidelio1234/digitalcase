@@ -25,6 +25,14 @@ function esitoChiusuraGenerica(res) {
   if (/\b(err|errore|error|ko|nak)\b/i.test(testo)) {
     return { esito: 'non_eseguita', dettaglio: 'Risposta della cassa: ' + testo.trim() }
   }
+  // Su EDIT il driver rilegge 43F dopo il comando e risponde
+  // "CHIUSURA <progressivo>" solo quando il numero e davvero avanzato:
+  // se non avanza lancia un errore e si finisce in non_eseguita. Quindi
+  // qui non si tratta di una semplice accettazione, ma di una verifica.
+  const verificata = testo.match(/^CHIUSURA\s+(\d+)\s*$/i)
+  if (verificata) {
+    return { esito: 'chiusura_verificata', azzeramentoDopo: parseInt(verificata[1], 10) }
+  }
   return { esito: 'comando_accettato' }
 }
 
@@ -117,6 +125,14 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
             const nazz = String(dati.numeroAzzeramento).padStart(4, '0')
             const ndoc = String(dati.numeroDocumento).padStart(4, '0')
             cmd = `"${nazz}-${ndoc}"52F`
+          } else if (rtConfig.marca === 'edit') {
+            // EDIT: 99F"azzeramento"@"documento"@"data"@"0"@930F (manuale XML7 par. 11).
+            // par4 = "0" vuol dire documento presente nel DGFE: la cassa genera da
+            // sola le battute di annullo. Con par4 diverso da 0 andrebbe ribattuta
+            // tutta la vendita. Numeri senza zeri davanti, come negli esempi EDIT.
+            const nazzEdit = String(parseInt(dati.numeroAzzeramento, 10) || 0)
+            const ndocEdit = String(parseInt(dati.numeroDocumento, 10) || 0)
+            cmd = `99F"${nazzEdit}"@"${ndocEdit}"@"${dati.data}"@"0"@930F`
           } else {
             // Nomi degli operandi dal manuale Ditron, pag. 20. Quelli di prima
             // (mat/nazz/ndoc/data) la cassa non li riconosceva: ecco perche'
@@ -136,6 +152,11 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
             const n1 = String(dati.dalNumero || 0).padStart(5, '0')
             const n2 = String(dati.alNumero || 65535).padStart(5, '0')
             cmd = `"${data}${n1}${n2}"15F`
+          } else if (rtConfig.marca === 'edit') {
+            // EDIT: lettura GE per intervallo di date (manuale Xon-Xoff par. 3.7.1).
+            // Su questa marca il range per numero documento non esiste: i campi
+            // DA N. SCONTRINO / A N. SCONTRINO qui non valgono.
+            cmd = `99F"${dati.dataInizio}"@"${dati.dataFine}"@192F`
           } else {
             // Ditron: ristampa DGFE per range date
             cmd = `dgfe tipo=160, datada=${dati.dataInizio}, dataa=${dati.dataFine}, nda=${dati.dalNumero}, na=${dati.alNumero}`
@@ -455,6 +476,17 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
   }
 
   async function ristampaDGFE() {
+    // Sulle EDIT la ristampa si chiede solo per intervallo di date: senza le
+    // due date il comando 192F partirebbe vuoto e la cassa andrebbe in errore.
+    if (rtConfig.marca === 'edit' && !(/^\d{6}$/.test(ristampaData.dataInizio) && /^\d{6}$/.test(ristampaData.dataFine))) {
+      setConferma({
+        titolo: 'Date mancanti',
+        messaggio: 'Sulle casse E.D.It la ristampa si chiede per intervallo di date: compila DA DATA e A DATA nel formato GGMMAA.',
+        colore: 'var(--dc-ambra)',
+        onConferma: null
+      })
+      return
+    }
     await chiamaRT('ristampa', ristampaData)
   }
 
@@ -562,9 +594,18 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
                 <button style={btnStyle('var(--dc-ambra)')} onClick={() => letturaX(2)} disabled={loading}>Lettura X (parziale)</button>
                 <br/>
                 <div style={{width:'100%', color:'var(--dc-ambra)'}}>RISTAMPA SCONTRINI (dal DGFE)</div>
-                <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '91F' })} disabled={loading}>Ristampa ultimo scontrino</button>
-                <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '92F' })} disabled={loading}>Ristampa penultimo</button>
-                <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '93F' })} disabled={loading}>Ristampa terzultimo</button>
+                {/* 91F, 92F e 93F sono comandi 3i. Su E.D.It non esistono: la sola
+                    ristampa diretta documentata e 199F, l ultimo documento
+                    (manuale XML7 par. 15). Penultimo e terzultimo non hanno pari. */}
+                {rtConfig.marca === 'edit' ? (
+                  <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '199F' })} disabled={loading}>Ristampa ultimo documento</button>
+                ) : (
+                  <>
+                    <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '91F' })} disabled={loading}>Ristampa ultimo scontrino</button>
+                    <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '92F' })} disabled={loading}>Ristampa penultimo</button>
+                    <button style={btnStyle('var(--dc-verde)')} onClick={() => chiamaRT('raw', { cmd: '93F' })} disabled={loading}>Ristampa terzultimo</button>
+                  </>
+                )}
 
 
 
