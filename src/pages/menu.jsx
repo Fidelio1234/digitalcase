@@ -22,10 +22,21 @@ export default function MenuPubblico() {
   useEffect(() => {
     const slug = slugCorrente()
     if (!slug) return
-    fetch('/api/menu-pubblico?slug=' + encodeURIComponent(slug))
-      .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
-      .then(setDati)
-      .catch(() => setErrore('Menù non disponibile in questo momento.'))
+
+    function carica() {
+      fetch('/api/menu-pubblico?slug=' + encodeURIComponent(slug))
+        .then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
+        .then(d => { setDati(d); setErrore('') })
+        .catch(() => setErrore('Menù non disponibile in questo momento.'))
+    }
+
+    carica()
+
+    // Rilegge quando la pagina torna in primo piano: così chi la tiene aperta
+    // mentre il listino cambia non resta con i prezzi vecchi.
+    function alRitorno() { if (!document.hidden) carica() }
+    document.addEventListener('visibilitychange', alRitorno)
+    return () => document.removeEventListener('visibilitychange', alRitorno)
   }, [])
 
   const titolo = dati?.negozio ? dati.negozio + ' — Menù' : 'Menù'

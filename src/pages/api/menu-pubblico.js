@@ -49,7 +49,8 @@ export default async function handler(req, res) {
           .map(a => ({ nome: String(a.nome), prezzo: Number(a.costo) }))
       : []
 
-    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=60, stale-while-revalidate=300')
+    // Niente cache: il menu' deve cambiare appena il titolare tocca il listino.
+    res.setHeader('Cache-Control', 'no-store')
     return res.status(200).json({
       negozio: anagrafica?.ragione_sociale || '',
       categorie,
