@@ -6,7 +6,7 @@ import { NegozioProvider, useNegozio } from '@/context/NegozioContext'
 import { useRouter } from 'next/router'
 import { useEffect } from 'react'
 
-const PAGINE_SENZA_LOGIN = ['/', '/login', '/card', '/scaduto', '/tech']
+const PAGINE_SENZA_LOGIN = ['/', '/login', '/card', '/scaduto', '/tech', '/menu']
 
 function GuardiaSessione({ children }) {
   const { user, loading } = useAuth()

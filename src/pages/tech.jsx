@@ -66,6 +66,8 @@ export default function TechPage() {
   const [expandedReparto, setExpandedReparto] = useState(null)
   const [showReset, setShowReset] = useState(false)
   const [toast, setToast] = useState('')
+  const [slugMenu, setSlugMenu] = useState('')
+  useEffect(() => { setSlugMenu(slugCorrente()) }, [])
   const [loading, setLoading] = useState(true)
 
   const [dashboardPassword, setDashboardPassword] = useState('')
@@ -432,6 +434,72 @@ const [showDashboardPassword, setShowDashboardPassword] = useState(false)
     </button>
   </div>
 </div>
+
+        {/* ── QR MENÙ ── */}
+        <div className={styles.section}>
+          <div className={styles.sectionTitle}>📋 QR del menù</div>
+          <div style={{display:'flex', flexDirection:'column', gap:16}}>
+            <div style={{fontSize:'0.78rem', color:'var(--dc-muted)'}}>
+              Il cliente lo inquadra e vede il menù con i prezzi della cassa, sempre aggiornato.<br/>
+              Compaiono i reparti e i prodotti abilitati che hanno un prezzo, più le aggiunte.
+            </div>
+            <div style={{display:'flex', gap:18, alignItems:'center', flexWrap:'wrap'}}>
+              {slugMenu && (
+                <div style={{background:'white', borderRadius:12, padding:12, lineHeight:0}}>
+                  <img
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`https://${slugMenu}.digitalcase.it/menu`)}`}
+                    alt="QR del menù"
+                    style={{width:160, height:160, display:'block'}}
+                  />
+                </div>
+              )}
+              <div style={{flex:1, minWidth:210, display:'flex', flexDirection:'column', gap:10}}>
+                <div style={{fontSize:'0.78rem', color:'var(--dc-verde)', fontFamily:"'DM Mono',monospace", wordBreak:'break-all'}}>
+                  {slugMenu}.digitalcase.it/menu
+                </div>
+                <button
+                  onClick={async () => {
+                    try {
+                      const indirizzo = `https://${slugMenu}.digitalcase.it/menu`
+                      const url = `https://api.qrserver.com/v1/create-qr-code/?size=591x591&margin=10&data=${encodeURIComponent(indirizzo)}`
+                      const res = await fetch(url)
+                      const blob = await res.blob()
+                      const blobUrl = URL.createObjectURL(blob)
+                      const a = document.createElement('a')
+                      a.href = blobUrl
+                      a.download = `qr-menu-${slugMenu}.png`
+                      document.body.appendChild(a)
+                      a.click()
+                      document.body.removeChild(a)
+                      URL.revokeObjectURL(blobUrl)
+                    } catch (e) {
+                      showToast('⚠ QR non scaricato, riprova')
+                    }
+                  }}
+                  style={{
+                    padding:'10px 16px', borderRadius:10,
+                    border:'1px solid rgba(var(--dc-verde-rgb), 0.27)', background:'rgba(var(--dc-verde-rgb), 0.08)',
+                    color:'var(--dc-verde)', cursor:'pointer', fontSize:'0.82rem',
+                    fontFamily:"'DM Mono',monospace", textAlign:'left',
+                  }}
+                >
+                  ⬇ Scarica il QR da stampare
+                </button>
+                <button
+                  onClick={() => window.open('/menu', '_blank')}
+                  style={{
+                    padding:'10px 16px', borderRadius:10,
+                    border:'1px solid rgba(var(--dc-verde-rgb), 0.27)', background:'rgba(var(--dc-verde-rgb), 0.08)',
+                    color:'var(--dc-verde)', cursor:'pointer', fontSize:'0.82rem',
+                    fontFamily:"'DM Mono',monospace", textAlign:'left',
+                  }}
+                >
+                  → Apri il menù
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
 
         {/* ── REPARTI ── */}
         <div className={styles.section}>
