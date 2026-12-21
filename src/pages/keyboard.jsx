@@ -283,7 +283,7 @@ export default function Keyboard({ negozi }) {
 
 export async function getServerSideProps({ req }) {
   if (!tokenValido(req.cookies?.[COOKIE_TECH])) {
-    return { redirect: { destination: '/login', permanent: false } }
+    return { redirect: { destination: '/tech', permanent: false } }
   }
 
   // La tabella negozi contiene anche dati riservati (password della dashboard,
