@@ -154,14 +154,14 @@ const [selezione, setSelezione] = useState({}) // { idRiga: quantità da pagare 
     return () => clearInterval(interval)
   }, [])
 
-  // ── aggiornamento ogni 3 secondi — solo nella vista griglia ─────────────
+  // ── aggiornamento ogni 5 secondi — solo nella vista griglia ─────────────
   // A pagina nascosta (altra scheda, schermo spento) non si chiede nulla: nessuno
   // sta guardando. Appena si torna sulla pagina si rilegge subito, cosi' lo stato
   // dei tavoli e' aggiornato gia' al primo sguardo.
   useEffect(() => {
     if (vista !== 'griglia') return
     const nascosta = () => typeof document !== 'undefined' && document.hidden
-    const interval = setInterval(() => { if (!nascosta()) caricaTavoli() }, 3000)
+    const interval = setInterval(() => { if (!nascosta()) caricaTavoli() }, 5000)
     const alRitorno = () => { if (!nascosta()) caricaTavoli() }
     document.addEventListener('visibilitychange', alRitorno)
     return () => {
