@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
+import { pivaValida, cfValido } from '@/lib/controlli-fiscali'
 
 // Chi emette le fatture: un record per negozio (tabella dati_fiscali_negozio)
 const VUOTO = { denominazione: '', partita_iva: '', codice_fiscale: '', regime: 'RF01', indirizzo: '', cap: '', comune: '', provincia: '', sezionale: '' }
@@ -33,8 +34,8 @@ export default function DatiFiscali({ negozioId, showToast }) {
   async function salva() {
     const d = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v).trim()]))
     if (!d.denominazione || !d.indirizzo || !d.comune) return showToast('⚠ Ragione sociale, indirizzo e comune sono obbligatori')
-    if (!/^\d{11}$/.test(d.partita_iva)) return showToast('⚠ La P.IVA è di 11 cifre')
-    if (d.codice_fiscale && !/^([0-9]{11}|[A-Z0-9]{16})$/.test(d.codice_fiscale)) return showToast('⚠ Codice fiscale non valido')
+    if (!pivaValida(d.partita_iva)) return showToast('⚠ Partita IVA errata: ricontrolla le cifre')
+    if (d.codice_fiscale && !cfValido(d.codice_fiscale)) return showToast('⚠ Codice fiscale errato: ricontrollalo')
     if (!/^\d{5}$/.test(d.cap)) return showToast('⚠ Il CAP è di 5 cifre')
     if (!/^[A-Z]{2}$/.test(d.provincia)) return showToast('⚠ Provincia: due lettere, es. LE')
     setSalvando(true)

@@ -244,7 +244,7 @@ export default function NuovaFatturaPage() {
       )}
 
       {toast && (
-        <div style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', background: '#1a1c24', border: '1px solid #00e5a0', borderRadius: 10, padding: '10px 20px', color: '#00e5a0', zIndex: 9999 }}>{toast}</div>
+        <div role="alert" style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', width: 'max-content', maxWidth: '85vw', textAlign: 'center', pointerEvents: 'none', boxShadow: '0 10px 40px rgba(0,0,0,0.6)', background: toast.startsWith('⚠') ? '#c81e3a' : '#1a1c24', border: '2px solid ' + (toast.startsWith('⚠') ? '#ff4d6a' : '#00e5a0'), borderRadius: 14, padding: '18px 28px', fontSize: '1.05rem', fontWeight: 700, color: toast.startsWith('⚠') ? '#ffffff' : '#00e5a0', zIndex: 9999 }}>{toast}</div>
       )}
     </div>
   )
