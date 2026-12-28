@@ -10,6 +10,8 @@
 // Lo stato e' a livello di modulo (non del componente): la verifica continua anche
 // se il cassiere cambia pagina (es. ritorno automatico ai tavoli).
 
+import { bipErrore } from '@/lib/suoni'
+
 const pausa = ms => new Promise(r => setTimeout(r, ms))
 
 export function parse84F(testo) {
@@ -278,6 +280,7 @@ export function leggiProblemiStampa() {
 }
 
 export function segnalaProblemaStampa(info) {
+  bipErrore()
   try {
     const lista = leggiProblemiStampa()
     lista.push(info)

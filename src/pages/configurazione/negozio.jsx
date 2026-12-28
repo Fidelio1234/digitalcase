@@ -1,3 +1,4 @@
+import { ascoltaTocchi, bipConfig } from '@/lib/suoni'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
@@ -14,6 +15,7 @@ const CAMPI = [
 ]
 
 export default function NegozioPage() {
+  useEffect(() => ascoltaTocchi(bipConfig), []) // bip su ogni tasto
   const { user } = useAuth()
   const router = useRouter()
   const [form, setForm] = useState({

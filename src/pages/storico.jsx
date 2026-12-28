@@ -1,3 +1,4 @@
+import { ascoltaTocchi, bipStorico } from '@/lib/suoni'
 import React, { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
@@ -20,6 +21,7 @@ function fmtData(iso) {
 }
 
 export default function StoricoPage() {
+  useEffect(() => ascoltaTocchi(bipStorico), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user, loading } = useAuth()
   const router = useRouter()
@@ -309,7 +311,7 @@ async function eseguiChiusura() {
       || (filtroTipoFat === 'note' && f.tipo_documento === 'TD04')
     const q = ricercaFat.trim().toLowerCase()
     const testoOk = !q
-      || String(f.numero).includes(q)
+      || `${f.numero}${f.sezionale ? '/' + f.sezionale : ''}`.toLowerCase().includes(q.toLowerCase())
       || nome.toLowerCase().includes(q)
       || (cli.partita_iva || '').toLowerCase().includes(q)
       || (cli.codice_fiscale || '').toLowerCase().includes(q)
@@ -564,7 +566,7 @@ async function eseguiChiusura() {
                 <div key={f.id} className={styles.chiusuraRow} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <div className={styles.chiusuraLeft}>
                   <div className={styles.chiusuraNum}>
-                      {f.tipo_documento === 'TD04' ? 'Nota credito' : 'Fattura'} n° {f.numero}/{f.anno}
+                      {f.tipo_documento === 'TD04' ? 'Nota credito' : 'Fattura'} n° {f.numero}{f.sezionale ? '/' + f.sezionale : ''}/{f.anno}
                       <span style={{marginLeft:8, fontSize:'0.65rem', padding:'2px 8px', borderRadius:6,
                         background: statoColore + '22', color: statoColore}}>
                         {(f.stato || 'bozza').toUpperCase()}
@@ -610,7 +612,7 @@ async function eseguiChiusura() {
           <div style={{ background: '#111318', border: '2px solid #ff4d6a', borderRadius: 16, padding: 28, maxWidth: 400, width: '100%' }}>
             <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#ff4d6a', marginBottom: 8 }}>↩ Nota di credito</div>
             <div style={{ fontSize: '0.85rem', color: '#ffb830', marginBottom: 20 }}>
-              Creo una nota di credito (TD04) che storna la fattura n° {confNota.numero}/{confNota.anno}. Avrà un nuovo numero e riferirà la fattura originale.
+              Creo una nota di credito (TD04) che storna la fattura n° {confNota.numero}{confNota.sezionale ? '/' + confNota.sezionale : ''}/{confNota.anno}. Avrà un nuovo numero e riferirà la fattura originale.
             </div>
             <div style={{ display: 'flex', gap: 12 }}>
               <button onClick={() => setConfNota(null)} style={{ flex: 1, padding: 12, borderRadius: 10, border: '1px solid #252830', background: 'transparent', color: '#eef0f6', cursor: 'pointer' }}>Annulla</button>

@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react'
 import { totaliPerIva } from '@/lib/iva'
+import { bipErrore } from '@/lib/suoni'
 
 export function useCassa() {
   const [inputCents, setInputCents] = useState(0)
@@ -66,11 +67,13 @@ export function useCassa() {
     const massimoImporto = sottoreparto ? sottoreparto.massimoImporto : reparto.massimoImporto
     const minimoImporto = sottoreparto ? sottoreparto.minimoImporto : reparto.minimoImporto
 
-    if (importo <= 0) { setErrore('Importo non valido'); return false }
+    if (importo <= 0) { bipErrore(); setErrore('Importo non valido'); return false }
     if (importo > massimoImporto) {
+      bipErrore()
       setErrore(`Supera il massimo €${fmt(massimoImporto)} per ${nome}`); return false
     }
     if (importo < minimoImporto) {
+      bipErrore()
       setErrore(`Sotto il minimo €${fmt(minimoImporto)} per ${nome}`); return false
     }
 

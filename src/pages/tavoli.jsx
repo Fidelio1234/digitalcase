@@ -8,6 +8,7 @@ import { attendiStampa } from '@/lib/comande-attesa'
 import { supabase } from '@/lib/supabase'
 import { useNegozioId } from '@/hooks/useNegozioId'
 import { useNegozio } from '@/context/NegozioContext'
+import { ascoltaTocchi, bipTavoli, bipComanda, bipAnnulla, bipErrore } from '@/lib/suoni'
 import { stampaPrecontoRT } from '@/lib/preconto-rt'
 
 
@@ -66,6 +67,7 @@ function righeQuotaRomana(righe, importoQuota, numeroTavolo) {
 
 export default function TavoliPage() {
   const NEGOZIO_ID = useNegozioId()
+  useEffect(() => ascoltaTocchi(bipTavoli), [])   // bip a ogni tocco, come in cassa
   const { negozio: negozioCtx } = useNegozio() || {}
   const [precontoRtInCorso, setPrecontoRtInCorso] = useState(false)
   const [precontoGrigliaMsg, setPrecontoGrigliaMsg] = useState(null) // { n, testo }
@@ -501,6 +503,7 @@ async function inviaComandaInterna() {
           righe_dopo_carica: righeDopo,
         })
       } catch (e) { /* il log non deve mai bloccare la comanda */ }
+      bipErrore()
       window.alert('Comanda NON salvata: il tavolo è stato modificato da un altro dispositivo. Non ho stampato nulla in cucina: controlla il tavolo e rimanda la comanda.')
       carica()
       return
@@ -517,6 +520,7 @@ async function inviaComandaInterna() {
           // Il tavolo e' gia' salvato: un secondo invio raddoppierebbe le righe.
           // Si resta sulla schermata del tavolo, dove vive l'avviso di errore.
           setStampaFallita(true)
+          bipErrore()
           setRigheComanda([])
           setInputCents(0)
           carica()
@@ -526,6 +530,7 @@ async function inviaComandaInterna() {
     }
 
     setInvioOk(true)
+    bipComanda()
     setTimeout(() => {
       setInvioOk(false)
       setVista('griglia')
@@ -624,11 +629,15 @@ async function inviaComandaInterna() {
     setModalAnnulla(true)
   }
 
+  // Riga del residuo gia' scritta nello storico: se si riprova l'annullo non va scritta due volte.
+  const storicoResiduoRef = useRef(null)
+
   async function confermaAnnullaComanda() {
     setModalAnnulla(false)
     const info = infoAnnulla
     setInfoAnnulla(null)
-    if (info) {
+    const chiaveResiduo = info ? `${tavoloAttivo}|${info.apertoAlle}|${info.pagato}` : null
+    if (info && storicoResiduoRef.current !== chiaveResiduo) {
       // Quote gia' incassate: lascia una riga nello storico tavoli (totale = incassato, residuo annullato in negativo).
       const { salvaStoricoTavolo } = await import('@/lib/supabase-db')
       const ok = await salvaStoricoTavolo(NEGOZIO_ID, {
@@ -638,11 +647,19 @@ async function inviaComandaInterna() {
         apertoAlle: info.apertoAlle,
       })
       if (!ok) {
+        bipErrore()
         window.alert('Non sono riuscito a salvare la riga nello storico tavoli. Il tavolo NON è stato annullato: riprova.')
         return
       }
+      storicoResiduoRef.current = chiaveResiduo
     }
-    await chiudiTavoloDb(NEGOZIO_ID, tavoloAttivo)
+    const annullato = await chiudiTavoloDb(NEGOZIO_ID, tavoloAttivo)
+    if (!annullato) {
+      bipErrore()
+      window.alert('Tavolo NON annullato, riprova.')
+      return
+    }
+    bipAnnulla()
     setRigheComanda([])
     setInputCents(0)
     setTavoloAttivo(null)
@@ -773,7 +790,7 @@ setShowConto(true)
                         style={{ width:24, height:24, borderRadius:6, background:'var(--dc-border)', border:'none', color:'var(--dc-text)', cursor:'pointer', fontSize:'0.9rem' }}>+</button>
                       <button disabled={r.id === 'coperto'} onClick={() => { setNotaModal(r.id); setNotaTesto(r.nota?.replace(/^[+-]/,'') || ''); setNotaTipo(r.nota?.startsWith('+') ? 'aggiunta' : 'rimozione'); setAggiunte([]) }}
                         style={{ background:'transparent', border:'none', cursor:'pointer', color: r.nota ? 'var(--dc-ambra)' : 'var(--dc-muted)', fontSize:'0.9rem', padding:'2px', marginLeft:28, visibility: r.id === 'coperto' ? 'hidden' : 'visible' }}>✏️</button>
-                      <button disabled={r.id === 'coperto'} onClick={() => eliminaRiga(r.id)}
+                      <button data-bip="elimina" disabled={r.id === 'coperto'} onClick={() => eliminaRiga(r.id)}
                         style={{ background:'transparent', border:'none', color:'var(--dc-rosso)', cursor:'pointer', fontSize:'1rem', visibility: r.id === 'coperto' ? 'hidden' : 'visible' }}>✕</button>
                     </div>
 
@@ -1082,7 +1099,7 @@ setShowConto(true)
                   style={{ flex:1, padding:12, borderRadius:12, background:'transparent', border:'1px solid var(--dc-border)', color:'var(--dc-text)', cursor:'pointer' }}>
                   No, torna indietro
                 </button>
-                <button onClick={confermaAnnullaComanda}
+                <button data-bip="no" onClick={confermaAnnullaComanda}
                   style={{ flex:1, padding:12, borderRadius:12, background:'var(--dc-rosso)', border:'none', color:'white', fontWeight:700, cursor:'pointer' }}>
                   Sì, annulla
                 </button>

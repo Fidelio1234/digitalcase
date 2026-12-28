@@ -103,7 +103,7 @@ export default function ImmagineProdotto({ value, onChange }) {
         />
       </div>
       {value && !caricamento && (
-        <button
+        <button data-bip="elimina"
           type="button"
           onClick={() => onChange(null)}
           style={{ marginTop: 8, background: 'transparent', border: 'none', color: 'var(--dc-rosso)', cursor: 'pointer', fontSize: '0.8rem', padding: 0 }}

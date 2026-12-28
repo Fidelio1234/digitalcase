@@ -1,3 +1,4 @@
+import { ascoltaTocchi, bipConfig } from '@/lib/suoni'
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
@@ -26,6 +27,7 @@ function InterruttoreTema() {
 
 
 export default function ConfigurazioneIndex() {
+  useEffect(() => ascoltaTocchi(bipConfig), []) // bip su ogni tasto
   const { user, loading } = useAuth()
   const router = useRouter()
 

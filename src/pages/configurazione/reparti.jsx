@@ -1,3 +1,4 @@
+import { ascoltaTocchi, bipConfig } from '@/lib/suoni'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
@@ -88,6 +89,7 @@ function EuroInput({ valueCents, onChange, placeholder }) {
 }
 
 export default function RepartiPage() {
+  useEffect(() => ascoltaTocchi(bipConfig), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user } = useAuth()
   const router = useRouter()
@@ -785,7 +787,7 @@ export default function RepartiPage() {
                 style={{flex:1,padding:'12px',borderRadius:10,border:'1px solid var(--dc-border)',background:'transparent',color:'var(--dc-text)',cursor:'pointer'}}>
                 Annulla
               </button>
-              <button onClick={confermaEliminaAction}
+              <button data-bip="elimina" onClick={confermaEliminaAction}
                 style={{flex:1,padding:'12px',borderRadius:10,border:'none',background:'var(--dc-rosso)',color:'white',cursor:'pointer',fontWeight:700}}>
                 Sì, elimina
               </button>

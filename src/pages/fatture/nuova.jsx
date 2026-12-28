@@ -1,8 +1,10 @@
+import { bipFatture, ascoltaTocchi } from '@/lib/suoni'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import Head from 'next/head'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
+import { supabase } from '@/lib/supabase'
 import { getClientiFatturaDb, getProssimoNumeroFattura, salvaFatturaDb } from '@/lib/supabase-db'
 
 const ALIQUOTE = [22, 10, 5, 4, 0]
@@ -13,13 +15,11 @@ const oggiISO = () => {
 const parseEuro = (s) => Math.round((parseFloat(String(s).replace(',', '.')) || 0) * 100)
 const fmt = (cents) => (cents / 100).toFixed(2).replace('.', ',')
 
-const FORFETTARIO = process.env.NEXT_PUBLIC_CEDENTE_REGIME === 'RF19'
-
-function calcolaTotali(righe) {
+function calcolaTotali(righe, forfettario) {
   let imponibile = 0, iva = 0, totale = 0
   for (const r of righe) {
     const gross = parseEuro(r.prezzo) * (parseInt(r.quantita) || 0)
-    if (FORFETTARIO) {
+    if (forfettario) {
       imponibile += gross            // forfettario: niente IVA, imponibile = prezzo pieno
     } else {
       const a = parseInt(r.aliquotaIva) || 0
@@ -33,6 +33,7 @@ function calcolaTotali(righe) {
 }
 
 export default function NuovaFatturaPage() {
+  useEffect(() => ascoltaTocchi(bipFatture), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user, loading } = useAuth()
   const router = useRouter()
@@ -41,6 +42,7 @@ export default function NuovaFatturaPage() {
   const [clienteId, setClienteId] = useState('')
   const [numero, setNumero] = useState('')
   const [anno, setAnno] = useState(new Date().getFullYear())
+  const [sezionale, setSezionale] = useState(null)
   const [data, setData] = useState(oggiISO())
   const [righe, setRighe] = useState([{ descrizione: '', quantita: 1, prezzo: '', aliquotaIva: 22 }])
   const [salvando, setSalvando] = useState(false)
@@ -53,7 +55,10 @@ export default function NuovaFatturaPage() {
     if (!user) { router.replace('/login'); return }
     if (!NEGOZIO_ID) return
     getClientiFatturaDb(NEGOZIO_ID).then(setClienti)
-    getProssimoNumeroFattura(NEGOZIO_ID).then(({ numero, anno }) => { setNumero(String(numero)); setAnno(anno) })
+    getProssimoNumeroFattura(NEGOZIO_ID).then(({ numero, anno, sezionale, errore }) => {
+      if (errore) { showToast('⚠ Numerazione non letta: ricarica la pagina'); return }
+      setNumero(String(numero)); setAnno(anno); setSezionale(sezionale)
+    })
   }, [user, loading, NEGOZIO_ID])
 
 
@@ -88,11 +93,20 @@ export default function NuovaFatturaPage() {
   function aggiungiRiga() { setRighe(rs => [...rs, { descrizione: '', quantita: 1, prezzo: '', aliquotaIva: 22 }]) }
   function rimuoviRiga(i) { setRighe(rs => rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs) }
 
-  const tot = calcolaTotali(righe)
+  const [regime, setRegime] = useState(null)   // null = dati azienda non ancora letti o mancanti
+  useEffect(() => {
+    if (!NEGOZIO_ID || !user) return
+    supabase.from('dati_fiscali_negozio').select('regime').eq('negozio_id', NEGOZIO_ID).maybeSingle()
+      .then(({ data }) => setRegime(data?.regime || null))
+  }, [NEGOZIO_ID, !!user])
+
+  const tot = calcolaTotali(righe, regime === 'RF19')
 
 
 
   function apriMetodo() {
+    if (!regime) { showToast('⚠ Prima compila Fatturazione, Dati azienda'); return }
+    if (sezionale === null) { showToast('⚠ Numerazione non letta: ricarica la pagina'); return }
     if (!clienteId) { showToast('⚠ Seleziona un cliente'); return }
     const righeValide = righe.filter(r => r.descrizione.trim() && parseEuro(r.prezzo) > 0 && (parseInt(r.quantita) || 0) > 0)
     if (righeValide.length === 0) { showToast('⚠ Aggiungi almeno una riga valida'); return }
@@ -104,10 +118,10 @@ export default function NuovaFatturaPage() {
     setShowMetodo(false)
     const righeValide = righe.filter(r => r.descrizione.trim() && parseEuro(r.prezzo) > 0 && (parseInt(r.quantita) || 0) > 0)
     const cliente = clienti.find(c => c.id === clienteId)
-    const t = calcolaTotali(righeValide)
+    const t = calcolaTotali(righeValide, regime === 'RF19')
     setSalvando(true)
     const res = await salvaFatturaDb(NEGOZIO_ID, {
-      numero: parseInt(numero), anno, data,
+      numero: parseInt(numero), anno, data, sezionale,
       clienteId: cliente.id, clienteSnapshot: cliente,
       righe: righeValide.map(r => ({
         descrizione: r.descrizione.trim(),
@@ -159,7 +173,7 @@ export default function NuovaFatturaPage() {
             </select>
           </div>
           <div style={{ width: 90 }}>
-            <label style={lbl}>Numero *</label>
+            <label style={lbl}>Numero *{sezionale ? ` (/${sezionale})` : ''}</label>
             <input style={{ ...inp, width: '100%' }} value={numero} onChange={e => setNumero(e.target.value.replace(/\D/g, ''))} />
           </div>
           <div style={{ width: 90 }}>
@@ -183,17 +197,17 @@ export default function NuovaFatturaPage() {
 
         {/* Righe */}
         <div>
-          <label style={lbl}>Righe (prezzo IVA inclusa)</label>
+          <label style={lbl}>{regime === 'RF19' ? 'Righe (prezzo)' : 'Righe (prezzo IVA inclusa)'}</label>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {righe.map((r, i) => (
               <div key={i} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <input placeholder="Descrizione" value={r.descrizione} onChange={e => setRiga(i, 'descrizione', e.target.value)} style={{ ...inp, flex: 1 }} />
                 <input placeholder="Qtà" value={r.quantita} onChange={e => setRiga(i, 'quantita', e.target.value.replace(/\D/g, ''))} style={{ ...inp, width: 56, textAlign: 'center' }} />
                 <input placeholder="€ cad." value={r.prezzo} onChange={e => setRiga(i, 'prezzo', e.target.value)} style={{ ...inp, width: 90, textAlign: 'right' }} />
-                <select value={r.aliquotaIva} onChange={e => setRiga(i, 'aliquotaIva', e.target.value)} style={{ ...inp, width: 80 }}>
+                {regime !== 'RF19' && <select value={r.aliquotaIva} onChange={e => setRiga(i, 'aliquotaIva', e.target.value)} style={{ ...inp, width: 80 }}>
                   {ALIQUOTE.map(a => <option key={a} value={a}>{a}%</option>)}
-                </select>
-                <button onClick={() => rimuoviRiga(i)} style={{ background: 'transparent', border: '1px solid #ff4d6a44', borderRadius: 8, color: '#ff4d6a', padding: '8px 10px', cursor: 'pointer' }}>🗑️</button>
+                </select>}
+                <button data-bip="elimina" onClick={() => rimuoviRiga(i)} style={{ background: 'transparent', border: '1px solid #ff4d6a44', borderRadius: 8, color: '#ff4d6a', padding: '8px 10px', cursor: 'pointer' }}>🗑️</button>
               </div>
             ))}
           </div>
@@ -203,7 +217,7 @@ export default function NuovaFatturaPage() {
         {/* Totali */}
         <div style={{ background: '#111318', border: '1px solid #1a1c24', borderRadius: 12, padding: 16, marginLeft: 'auto', width: 280 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#eef0f6aa' }}><span>Imponibile</span><span>€ {fmt(tot.imponibile)}</span></div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#eef0f6aa', marginTop: 4 }}><span>IVA</span><span>€ {fmt(tot.iva)}</span></div>
+          {regime !== 'RF19' && <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#eef0f6aa', marginTop: 4 }}><span>IVA</span><span>€ {fmt(tot.iva)}</span></div>}
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginTop: 8, paddingTop: 8, borderTop: '1px solid #252830' }}><span>Totale</span><span>€ {fmt(tot.totale)}</span></div>
         </div>
       </div>

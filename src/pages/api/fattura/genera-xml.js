@@ -1,3 +1,4 @@
+import { utenteDaSessione, supabaseAdmin } from '@/lib/serverAuth'
 function esc(s) {
     return String(s ?? '')
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -144,7 +145,7 @@ function esc(s) {
         <TipoDocumento>${esc(f.tipo_documento || 'TD01')}</TipoDocumento>
         <Divisa>EUR</Divisa>
         <Data>${esc(f.data)}</Data>
-        <Numero>${esc(String(f.numero))}</Numero>${bolloXml}
+        <Numero>${esc(f.sezionale ? `${f.numero}/${f.sezionale}` : String(f.numero))}</Numero>${bolloXml}
         <ImportoTotaleDocumento>${eur(totDoc)}</ImportoTotaleDocumento>${causaleXml}
         </DatiGeneraliDocumento>${collegateXml}
         </DatiGenerali>
@@ -166,30 +167,39 @@ ${riepilogoXml}
 
 
 
-  export default async function handler(req, res) {
+export default async function handler(req, res) {
     if (req.method !== 'POST') return res.status(405).json({ error: 'Metodo non consentito' })
-    const { fattura } = req.body || {}
-    if (!fattura) return res.status(400).json({ error: 'Dati fattura mancanti' })
-  
-    const ced = {
-      denominazione: process.env.CEDENTE_DENOMINAZIONE,
-      piva: process.env.CEDENTE_PIVA,
-      cf: process.env.CEDENTE_CF || '',
-      regime: process.env.CEDENTE_REGIME || 'RF01',
-      indirizzo: process.env.CEDENTE_INDIRIZZO,
-      cap: process.env.CEDENTE_CAP,
-      comune: process.env.CEDENTE_COMUNE,
-      provincia: process.env.CEDENTE_PROVINCIA,
-      nazione: process.env.CEDENTE_NAZIONE || 'IT',
-      trasmittentePaese: process.env.FATTURA_ID_TRASMITTENTE_PAESE || 'IT',
-      trasmittenteCodice: process.env.FATTURA_ID_TRASMITTENTE || '01879020517',
+    let ced, fattura
+    try {
+      const u = await utenteDaSessione(req)
+      if (!u) return res.status(401).json({ error: 'Sessione scaduta: rientra con il PIN' })
+      const id = req.body?.fattura?.id
+      if (!id) return res.status(400).json({ error: 'Dati fattura mancanti' })
+      // la fattura si rilegge dal database, solo se e' di questo negozio
+      const db = supabaseAdmin()
+      const f = await db.from('fatture').select('*').eq('id', id).eq('negozio_id', u.negozio_id).maybeSingle()
+      const d = await db.from('dati_fiscali_negozio').select('*').eq('negozio_id', u.negozio_id).maybeSingle()
+      if (f.error || d.error) return res.status(500).json({ error: 'Database non raggiungibile' })
+      if (!f.data) return res.status(404).json({ error: 'Fattura non trovata' })
+      if (!d.data) return res.status(400).json({ error: 'Compila prima: Fatturazione, Dati azienda' })
+      fattura = f.data
+      ced = {
+        denominazione: d.data.denominazione, piva: d.data.partita_iva, cf: d.data.codice_fiscale || '',
+        regime: d.data.regime || 'RF01', indirizzo: d.data.indirizzo, cap: d.data.cap,
+        comune: d.data.comune, provincia: d.data.provincia, nazione: 'IT',
+        trasmittentePaese: 'IT', trasmittenteCodice: d.data.codice_fiscale || d.data.partita_iva,
+      }
+    } catch (e) {
+      console.error('api/fattura/genera-xml:', e.message)
+      return res.status(500).json({ error: 'Errore del server' })
     }
     const mancanti = ['denominazione','piva','indirizzo','cap','comune','provincia'].filter(k => !ced[k])
-    if (mancanti.length) return res.status(500).json({ error: 'Dati cedente mancanti in env: ' + mancanti.join(', ') })
+    if (mancanti.length) return res.status(400).json({ error: 'Dati azienda incompleti: ' + mancanti.join(', ') })
   
     try {
       const xml = buildXml(fattura, ced)
-      const prog = String(fattura.numero).padStart(5, '0').slice(-5)
+      // 5 caratteri presi dall'identificativo della fattura: non si ripete fra anni e sezionali
+      const prog = (parseInt(String(fattura.id).replace(/-/g, '').slice(0, 8), 16) || 0).toString(36).toUpperCase().padStart(5, '0').slice(-5)
       return res.status(200).json({ xml, nomeFile: `${ced.trasmittentePaese}${ced.trasmittenteCodice}_${prog}.xml` })
     } catch (e) {
       return res.status(500).json({ error: 'Errore generazione XML: ' + e.message })

@@ -3,6 +3,7 @@ import { useRouter } from 'next/router'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
 import { getProdottiConGiacenza, aggiornaGiacenza, getMovimentiMagazzino } from '@/lib/supabase-db'
+import { ascoltaTocchi, bipGiacenze } from '@/lib/suoni'
 
 const fmt = (n) => n?.toLocaleString('it-IT') || '0'
 
@@ -19,6 +20,8 @@ export default function MagazzinoPage() {
   const [toast, setToast] = useState('')
   const [tab, setTab] = useState('giacenze') // giacenze | movimenti
   const [ricerca, setRicerca] = useState('')
+
+  useEffect(() => ascoltaTocchi(bipGiacenze), [])
 
   useEffect(() => {
     if (!user && !loading) { router.replace('/login'); return }

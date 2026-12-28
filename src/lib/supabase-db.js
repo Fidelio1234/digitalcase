@@ -961,19 +961,22 @@ export async function eliminaClienteFatturaDb(id) {
 // ---- Fatturazione: fatture ----
 export async function getProssimoNumeroFattura(negozioId) {
   const anno = new Date().getFullYear()
+  const dati = await supabase.from('dati_fiscali_negozio').select('sezionale').eq('negozio_id', negozioId).maybeSingle()
+  if (dati.error) { console.error('getProssimoNumeroFattura', dati.error); return { errore: dati.error, numero: 1, anno, sezionale: '' } }
+  const sezionale = dati.data?.sezionale || ''
   const { data, error } = await supabase
     .from('fatture').select('numero')
-    .eq('negozio_id', negozioId).eq('anno', anno)
+    .eq('negozio_id', negozioId).eq('anno', anno).eq('sezionale', sezionale)
     .order('numero', { ascending: false }).limit(1)
-  if (error) { console.error('getProssimoNumeroFattura', error); return { numero: 1, anno } }
+  if (error) { console.error('getProssimoNumeroFattura', error); return { errore: error, numero: 1, anno, sezionale } }
   const ultimo = data && data.length > 0 ? data[0].numero : 0
-  return { numero: ultimo + 1, anno }
+  return { numero: ultimo + 1, anno, sezionale }
 }
 
 export async function salvaFatturaDb(negozioId, f) {
   const payload = {
     negozio_id: negozioId,
-    numero: f.numero, anno: f.anno, data: f.data,
+    numero: f.numero, anno: f.anno, data: f.data, sezionale: f.sezionale || '',
     cliente_id: f.clienteId || null,
     cliente_snapshot: f.clienteSnapshot || null,
     righe: f.righe,
@@ -1004,9 +1007,10 @@ export async function getFattureDb(negozioId) {
 
 
 export async function creaNotaCreditoDb(negozioId, orig) {
-  const { numero, anno } = await getProssimoNumeroFattura(negozioId)
+  const { numero, anno, sezionale, errore } = await getProssimoNumeroFattura(negozioId)
+  if (errore) return { error: errore }
   return await salvaFatturaDb(negozioId, {
-    numero, anno,
+    numero, anno, sezionale,
     data: new Date().toISOString().split('T')[0],
     clienteId: orig.cliente_id,
     clienteSnapshot: orig.cliente_snapshot,
@@ -1016,7 +1020,7 @@ export async function creaNotaCreditoDb(negozioId, orig) {
     totaleCents: orig.totale_cents,
     metodoPagamento: orig.metodo_pagamento,
     tipoDocumento: 'TD04',
-    fatturaCollegata: { numero: orig.numero, data: orig.data },
+    fatturaCollegata: { numero: orig.sezionale ? `${orig.numero}/${orig.sezionale}` : orig.numero, data: orig.data },
     stato: 'bozza',
   })
 }

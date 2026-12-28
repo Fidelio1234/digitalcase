@@ -1,9 +1,11 @@
+import { bipFatture, ascoltaTocchi } from '@/lib/suoni'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/router'
 import Head from 'next/head'
+import DatiFiscali from '@/components/DatiFiscali'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
-import { getClientiFatturaDb, salvaClienteFatturaDb, eliminaClienteFatturaDb } from '@/lib/supabase-db'
+import { getClientiFatturaDb, salvaClienteFatturaDb, eliminaClienteFatturaDb, getFattureDb } from '@/lib/supabase-db'
 
 const VUOTO = {
   tipo: 'azienda', denominazione: '', nome: '', cognome: '',
@@ -12,6 +14,7 @@ const VUOTO = {
 }
 
 export default function FatturePage() {
+  useEffect(() => ascoltaTocchi(bipFatture), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user, loading } = useAuth()
   const router = useRouter()
@@ -23,6 +26,12 @@ export default function FatturePage() {
   const [showElimina, setShowElimina] = useState(null)
   const [toast, setToast] = useState('')
   const [cercandoPiva, setCercandoPiva] = useState(false)
+
+  const [vista, setVista] = useState('clienti')   // 'clienti' | 'fatture'
+  const [fatture, setFatture] = useState([])
+  useEffect(() => {
+    if (NEGOZIO_ID && user) getFattureDb(NEGOZIO_ID).then(setFatture)
+  }, [NEGOZIO_ID, !!user, vista])
 
   const carica = useCallback(async () => {
     if (!NEGOZIO_ID) return
@@ -140,16 +149,48 @@ export default function FatturePage() {
       </header>
 
       <div style={{ padding: 16, maxWidth: 820, margin: '0 auto' }}>
-      <input type="search" name="ricerca-clienti" autoComplete="off" value={cerca} onChange={e => setCerca(e.target.value)} placeholder="Cerca per ragione sociale, cognome, P.IVA o C.F…"
-          style={{ ...inp, marginTop: 0, marginBottom: 14 }} />
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        {[['clienti', '📇 Clienti'], ['fatture', `📄 Fatture salvate (${fatture.length})`], ...(user.role === 'owner' ? [['azienda', '🏢 Dati azienda']] : [])].map(([v, nome]) => (
+          <button key={v} onClick={() => { setVista(v); setCerca('') }} style={{ flex: 1, padding: 10, borderRadius: 10, cursor: 'pointer', fontWeight: 700, color: '#eef0f6',
+            border: `1px solid ${vista === v ? '#00e5a0' : '#252830'}`, background: vista === v ? 'rgba(0,229,160,0.15)' : 'transparent' }}>{nome}</button>
+        ))}
+      </div>
+      {vista !== 'azienda' && <input type="search" name="ricerca-clienti" autoComplete="off" value={cerca} onChange={e => setCerca(e.target.value)} placeholder={vista === 'clienti' ? 'Cerca per ragione sociale, cognome, P.IVA o C.F…' : 'Cerca per numero o cliente…'}
+          style={{ ...inp, marginTop: 0, marginBottom: 14 }} />}
 
 
-        {clienti.length === 0 && (
+        {vista === 'azienda' && <DatiFiscali negozioId={NEGOZIO_ID} showToast={showToast} />}
+
+        {vista === 'fatture' && (() => {
+          const nome = c => c.denominazione || `${c.nome || ''} ${c.cognome || ''}`.trim() || '—'
+          const q = cerca.trim().toLowerCase()
+          const elenco = fatture.filter(x => !q || `${x.numero}${x.sezionale ? '/' + x.sezionale : ''}/${x.anno} ${nome(x.cliente_snapshot || {})}`.toLowerCase().includes(q))
+          if (!elenco.length) return <div style={{ textAlign: 'center', color: '#5a5d6e', padding: 40 }}>{q ? 'Nessuna fattura trovata.' : 'Nessuna fattura salvata.'}</div>
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {elenco.map(x => (
+                <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', background: '#111318', border: '1px solid #1a1c24', borderRadius: 12 }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontWeight: 600 }}>{x.tipo_documento === 'TD04' ? 'Nota di credito' : 'Fattura'} {x.numero}{x.sezionale ? '/' + x.sezionale : ''}/{x.anno}</div>
+                    <div style={{ fontSize: '0.78rem', color: '#eef0f6aa' }}>{String(x.data || '').split('-').reverse().join('/')} · {nome(x.cliente_snapshot || {})}</div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontWeight: 700 }}>€ {((x.totale_cents || 0) / 100).toLocaleString('it-IT', { minimumFractionDigits: 2 })}</div>
+                    <div style={{ fontSize: '0.72rem', color: '#ffd06b' }}>{(x.stato || 'bozza').toUpperCase()}</div>
+                  </div>
+                </div>
+              ))}
+              <div style={{ textAlign: 'center', color: '#5a5d6e', fontSize: '0.75rem', padding: 8 }}>File XML e nota di credito: Storico Scontrini → Fatture.</div>
+            </div>
+          )
+        })()}
+
+        {vista === 'clienti' && clienti.length === 0 && (
           <div style={{ textAlign: 'center', color: '#5a5d6e', padding: 40 }}>Nessun cliente. Premi “+ Nuovo cliente”.</div>
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {clienti.map(c => (
+          {vista === 'clienti' && clienti.map(c => (
             <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', background: '#111318', border: '1px solid #1a1c24', borderRadius: 12 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontWeight: 600 }}>{c.tipo === 'azienda' ? (c.denominazione || '—') : `${c.nome || ''} ${c.cognome || ''}`.trim()}</div>
@@ -235,7 +276,7 @@ export default function FatturePage() {
             <div style={{ fontSize: '0.85rem', color: '#ffb830', marginBottom: 20 }}>Le fatture già emesse restano invariate.</div>
             <div style={{ display: 'flex', gap: 12 }}>
               <button onClick={() => setShowElimina(null)} style={{ flex: 1, padding: 12, borderRadius: 10, border: '1px solid #252830', background: 'transparent', color: '#eef0f6', cursor: 'pointer' }}>Annulla</button>
-              <button onClick={confermaElimina} style={{ flex: 1, padding: 12, borderRadius: 10, border: 'none', background: '#ff4d6a', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Elimina</button>
+              <button data-bip="elimina" onClick={confermaElimina} style={{ flex: 1, padding: 12, borderRadius: 10, border: 'none', background: '#ff4d6a', color: 'white', fontWeight: 700, cursor: 'pointer' }}>Elimina</button>
             </div>
           </div>
         </div>

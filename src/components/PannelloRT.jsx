@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
+import { suoniAttivi, impostaSuoni, bipTocco, bipMenuRT } from '@/lib/suoni'
 import { supabase } from '@/lib/supabase'
 import { parse88F, eseguiChiusuraVerificata, ESITI, chiusuraEseguita, chiusuraDaConfermare } from '@/lib/chiusura3i'
 import { ponteDisponibile, inviaConPonte } from '@/lib/pontert'
@@ -65,6 +66,8 @@ async function callRT(marca, body) {
 
 export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, onChiusura, negozioId }) {
   const [loading, setLoading] = useState(false)
+  const [audioAcceso, setAudioAcceso] = useState(true)
+  useEffect(() => { setAudioAcceso(suoniAttivi()) }, [])
   const [conferma, setConferma] = useState(null)
   const [risultato, setRisultato] = useState(null)
   const [pannelloAperto, setPannelloAperto] = useState(false)
@@ -521,7 +524,7 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
 
       
 <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-        <div onClick={() => setPannelloAperto(!pannelloAperto)} style={{
+        <div role="button" data-bip="no" onClick={() => { if (pannelloAperto) bipTocco(); else bipMenuRT(); setPannelloAperto(!pannelloAperto) }} style={{
           padding:'8px 14px', cursor:'pointer',
           display:'flex', alignItems:'center', gap:8,
           background:'var(--dc-surface2)', borderRadius:10, border:'1px solid var(--dc-border)',
@@ -543,12 +546,24 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
             style={{
               padding:'8px 12px', cursor:'pointer',
               background:'var(--dc-surface2)', borderRadius:10, border:'1px solid var(--dc-ambra)',
-              color:'var(--dc-ambra)', fontSize:'0.78rem', fontWeight:700, marginLeft:50,
+              color:'var(--dc-ambra)', fontSize:'0.78rem', fontWeight:700, marginLeft:50, height:34, paddingTop:0, paddingBottom:0, boxSizing:'border-box',
               fontFamily:"'DM Mono',monospace",
             }}>
             🗃️ Apri Cassetto 
           </button>
         )}
+        <button
+          onClick={() => { const v = !audioAcceso; impostaSuoni(v); setAudioAcceso(v); if (v) bipTocco() }}
+          title={audioAcceso ? 'Suoni accesi — tocca per spegnerli' : 'Suoni spenti — tocca per accenderli'}
+          style={{
+            padding:'8px 12px', cursor:'pointer', marginLeft:12, height:34, paddingTop:0, paddingBottom:0, boxSizing:'border-box',
+            background:'var(--dc-surface2)', borderRadius:10,
+            border:'1px solid ' + (audioAcceso ? 'var(--dc-verde)' : 'var(--dc-rosso)'),
+            color: audioAcceso ? 'var(--dc-verde)' : 'var(--dc-rosso)',
+            fontSize:'0.9rem', lineHeight:1,
+          }}>
+          {audioAcceso ? '🔊 Acceso' : '🔇 Spento'}
+        </button>
       </div>
 
 
@@ -636,7 +651,7 @@ export default function PannelloRT({ rtConfig, mappatura, scontrino, onStampa, o
                     placeholder="010126" maxLength={6} style={inputStyle} />
                 </div>
               </div>
-              <button style={btnStyle('var(--dc-rosso)')} onClick={annulloScontrino} disabled={loading}>Annulla scontrino RT</button>
+              <button data-bip="elimina" style={btnStyle('var(--dc-rosso)')} onClick={annulloScontrino} disabled={loading}>Annulla scontrino RT</button>
             </div>
 
             <div>

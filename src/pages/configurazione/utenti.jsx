@@ -1,3 +1,4 @@
+import { ascoltaTocchi, bipConfig } from '@/lib/suoni'
 import React, { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useNegozioId } from '@/hooks/useNegozioId'
@@ -41,6 +42,7 @@ async function apiUtenti(body) {
 }
 
 export default function UtentiPage() {
+  useEffect(() => ascoltaTocchi(bipConfig), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user, loadUtenti } = useAuth()
   const router = useRouter()
@@ -428,7 +430,7 @@ export default function UtentiPage() {
               <button className={styles.cancelBtn} onClick={() => setConfirmElimina(null)}>
                 No, annulla
               </button>
-              <button className={styles.confirmDangerBtn} onClick={confermaElimina}>
+              <button data-bip="elimina" className={styles.confirmDangerBtn} onClick={confermaElimina}>
                 Sì, elimina
               </button>
             </div>

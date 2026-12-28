@@ -6,6 +6,7 @@ import { useNegozioId } from '@/hooks/useNegozioId'
 import { getRepartiDb, getAsportiDb, nuovoAsportoDb, salvaAsportoDb, chiudiAsportoDb, eliminaAsportoDb, incrementaContatoraAsportoDb } from '@/lib/supabase-db'
 import { getImpostazioniDb } from '@/lib/supabase-db'
 import { stampaComandaAsporto } from '@/lib/stampante'
+import { bipAsporto, ascoltaTocchi, bipComanda, bipCucina, bipAnnulla, bipErrore } from '@/lib/suoni'
 
 const ICONE = {
   coffee:'☕', cake:'🍰', food:'🍽️', drink:'🥤', beer:'🍺',
@@ -42,6 +43,7 @@ export default function AsportoPage() {
   const { user, loading } = useAuth()
   const router = useRouter()
   const NEGOZIO_ID = useNegozioId()
+  useEffect(() => ascoltaTocchi(bipAsporto), [])
 
   const [asporti, setAsporti] = useState([])
   const [reparti, setReparti] = useState([])
@@ -194,7 +196,8 @@ export default function AsportoPage() {
     // Prima si mette in coda, poi si segna: se la coda non riesce, le righe
     // restano da mandare e si puo' ritentare.
     const esito = await stampaComandaAsporto(asportoAttivo, daMandare, reparti, NEGOZIO_ID)
-    if (!esito) { showToast('Nessuna stampante di cucina configurata'); return }
+    if (!esito) { bipErrore(); showToast('Nessuna stampante di cucina configurata'); return }
+    bipCucina()
 
     const nuove = righeComanda.map(r => ({ ...r, inviata: true }))
     setRigheComanda(nuove)
@@ -204,7 +207,9 @@ export default function AsportoPage() {
 
   async function salvaComanda() {
     if (!asportoAttivo) return
-    await salvaAsportoDb(NEGOZIO_ID, asportoAttivo, righeComanda)
+    const salvata = await salvaAsportoDb(NEGOZIO_ID, asportoAttivo, righeComanda)
+    if (!salvata) { bipErrore(); showToast('⚠ Comanda NON salvata, riprova'); return }
+    bipComanda()
     showToast('✓ Comanda salvata')
     carica()
   }
@@ -249,7 +254,9 @@ export default function AsportoPage() {
 
   async function confermaElimina() {
     if (!showElimina) return
-    await eliminaAsportoDb(NEGOZIO_ID, showElimina)
+    const eliminato = await eliminaAsportoDb(NEGOZIO_ID, showElimina)
+    if (!eliminato) { bipErrore(); window.alert('Asporto NON eliminato, riprova.'); return }
+    bipAnnulla()
     setAsporti(prev => prev.filter(a => a.id !== showElimina))
     if (asportoAttivo === showElimina) {
       setAsportoAttivo(null)
@@ -316,6 +323,7 @@ export default function AsportoPage() {
             return (x.numero || 0) - (y.numero || 0)
           }).map(a => (
             <div key={a.id}
+              role="button"
               onClick={() => selezionaAsporto(a.id)}
               onMouseDown={() => { longPressTimer.current = setTimeout(() => setShowElimina(a.id), 1500) }}
               onMouseUp={() => clearTimeout(longPressTimer.current)}
@@ -407,7 +415,7 @@ export default function AsportoPage() {
                 </div>
                 <div style={{ display:'flex', gap:8, alignItems:'center' }}>
                   <span style={{ fontFamily:"'DM Mono',monospace", fontSize:'0.9rem' }}>€ {fmt(r.totaleRiga)}</span>
-                  <button onClick={() => setRigheComanda(prev => {
+                  <button data-bip="elimina" onClick={() => setRigheComanda(prev => {
                     const idx = prev.findIndex(x => x.id === r.id)
                     if (prev[idx].quantita > 1) {
                       const aggiornato = [...prev]
@@ -709,7 +717,7 @@ export default function AsportoPage() {
                 style={{ flex:1, padding:'12px', borderRadius:10, border:'1px solid var(--dc-border)', background:'transparent', color:'var(--dc-text)', cursor:'pointer' }}>
                 Annulla
               </button>
-              <button onClick={confermaElimina}
+              <button data-bip="no" onClick={confermaElimina}
                 style={{ flex:1, padding:'12px', borderRadius:10, border:'none', background:'var(--dc-rosso)', color:'white', cursor:'pointer', fontWeight:700 }}>
                 Elimina
               </button>

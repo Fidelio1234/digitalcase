@@ -1,3 +1,4 @@
+import { bipFidelity, ascoltaTocchi } from '@/lib/suoni'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/router'
 import { supabase } from '@/lib/supabase'
@@ -27,6 +28,7 @@ function getSlug() {
 
 
 export default function FidelityPage() {
+  useEffect(() => ascoltaTocchi(bipFidelity), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user } = useAuth()
   const router = useRouter()
@@ -491,7 +493,7 @@ export default function FidelityPage() {
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
               <button onClick={() => setConfirmElimina(null)} style={{ flex: 1, padding: '10px', borderRadius: 10, border: '1px solid var(--dc-border)', background: 'transparent', color: 'var(--dc-text)', cursor: 'pointer' }}>Annulla</button>
-              <button onClick={confermaElimina} style={{ flex: 1, padding: '10px', borderRadius: 10, border: 'none', background: 'var(--dc-rosso)', color: 'var(--dc-bg)', fontWeight: 700, cursor: 'pointer' }}>Elimina</button>
+              <button data-bip="elimina" onClick={confermaElimina} style={{ flex: 1, padding: '10px', borderRadius: 10, border: 'none', background: 'var(--dc-rosso)', color: 'var(--dc-bg)', fontWeight: 700, cursor: 'pointer' }}>Elimina</button>
             </div>
           </div>
         </div>

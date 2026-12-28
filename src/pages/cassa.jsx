@@ -5,6 +5,7 @@ import { useAuth } from '@/context/AuthContext'
 import { useNegozio } from '@/context/NegozioContext'
 import PannelloRT from '@/components/PannelloRT'
 import { totaliPerIva } from '@/lib/iva'
+import { bipChiusura, ascoltaTocchi, bipStorico, bipConfig, bipTavoli, bipGiacenze, bipAgenda, bipFidelity, bipAsporto, bipFatture } from '@/lib/suoni'
 import { ascoltaLettore } from '@/lib/lettore-barcode'
 import { nuovoIdScontrino, accodaScontrino, contaCoda, esitoInCoda, togliDallaCoda, sincronizzaCoda, attendiMax } from '@/lib/coda-scontrini'
 import { soloAscii } from '@/lib/preconto-rt'
@@ -526,6 +527,9 @@ export default function CassaPage() {
     return false
   }
 
+  // ── Suono a ogni tocco ────────────────────────────────────
+  useEffect(() => ascoltaTocchi(), [])
+
   // ── Avviso mezzanotte ──────────────────────────────────────────────────
   useEffect(() => {
     const check = () => {
@@ -853,6 +857,7 @@ export default function CassaPage() {
     setShowSuccesso(info)
     setRigheBackup([])
     resetScontrinoAperto()
+    bipChiusura()
 
     
       // Scala giacenze magazzino. Tempo massimo condiviso: senza rete la stampa non aspetta.
@@ -1207,10 +1212,10 @@ export default function CassaPage() {
 
           {user?.role === 'owner' && (
             <>
-              <button className={styles.cfgBtn1} onClick={() => router.push('/storico')}>
+              <button className={styles.cfgBtn1} data-bip="no" onClick={() => { bipStorico(); router.push('/storico') }}>
                 📋 Storico Scontrini
               </button>
-              <button className={styles.cfgBtn} onClick={() => router.push('/configurazione')}>
+              <button className={styles.cfgBtn} data-bip="no" onClick={() => { bipConfig(); router.push('/configurazione') }}>
                 ⚙️ Configurazione
               </button>
             </>
@@ -1316,7 +1321,7 @@ export default function CassaPage() {
           </div>
 
           <div className={styles.funzioni}>
-            <button className={styles.fnBtn} onClick={annullaUltima} disabled={righe.length === 0}>
+            <button data-bip="elimina" className={styles.fnBtn} onClick={annullaUltima} disabled={righe.length === 0}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>
               </svg>
@@ -1367,7 +1372,7 @@ export default function CassaPage() {
 
           <div style={{display:'flex', gap:8, marginBottom:8, flexWrap:'wrap'}}>
           {impostazioni.asportoAbilitato && (
-              <button onClick={() => router.push('/asporto')}
+              <button data-bip="no" onClick={() => { bipAsporto(); router.push('/asporto') }}
                 style={{width:60, height:60, background:'var(--dc-tasto)', border:'none', borderRadius:10,
                   color:'var(--dc-blu)', cursor:'pointer', fontSize:'0.72rem', fontWeight:700,
                   display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2,
@@ -1391,7 +1396,7 @@ export default function CassaPage() {
             )}
 
           {impostazioni.agendaAbilitato && (
-              <button onClick={() => router.push('/agenda')}
+              <button data-bip="no" onClick={() => { bipAgenda(); router.push('/agenda') }}
                 style={{width:60, height:60, background:'var(--dc-tasto)', border:'none', borderRadius:10,
                   color:'var(--dc-viola)', cursor:'pointer', fontSize:'0.72rem', fontWeight:700,
                   display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2,
@@ -1416,7 +1421,7 @@ export default function CassaPage() {
 
 
             {impostazioni.magazzinoAbilitato && (
-              <button onClick={() => router.push('/magazzino')}
+              <button data-bip="no" onClick={() => { bipGiacenze(); router.push('/magazzino') }}
                 style={{width:60, height:60, background:'var(--dc-tasto)', border:'none', borderRadius:10,
                   color:'var(--dc-ambra)', cursor:'pointer', fontSize:'0.72rem', fontWeight:700,
                   display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2}}>
@@ -1433,7 +1438,7 @@ export default function CassaPage() {
 
 
 {impostazioni.tavoliAbilitati !== false && (
-              <button onClick={() => router.push('/tavoli')}
+              <button data-bip="no" onClick={() => { bipTavoli(); router.push('/tavoli') }}
                 style={{width:60, height:60, background:'var(--dc-tasto)', border:'none', borderRadius:10,
                   color:'var(--dc-verde)', cursor:'pointer', fontSize:'0.72rem', fontWeight:700,
                   display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2,
@@ -1459,7 +1464,8 @@ export default function CassaPage() {
 
 
 {impostazioni.fidelityAbilitato && (
-              <button onClick={() => {
+              <button data-bip="no" onClick={() => {
+                  bipFidelity()
                   if (righe.length > 0) {
                     sessionStorage.setItem('fidelity_ritorno_scontrino', JSON.stringify({ righe, totale }))
                   }
@@ -1489,7 +1495,8 @@ export default function CassaPage() {
 
 
 {impostazioni.fatturazioneAbilitato && (
-              <button onClick={() => {
+              <button data-bip="no" onClick={() => {
+                  bipFatture()
                   if (righe.length > 0) {
                     sessionStorage.setItem('fattura_da_cassa', JSON.stringify({ righe, totale }))
                     router.push('/fatture/nuova')
@@ -1614,7 +1621,7 @@ export default function CassaPage() {
                       ✏️
                     </button>
                     )}
-  <button className={styles.rigaDelete} onClick={() => eliminaRiga(r.id)} title="Elimina voce">
+  <button data-bip="elimina" className={styles.rigaDelete} onClick={() => eliminaRiga(r.id)} title="Elimina voce">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
       <line x1="18" y1="6" x2="6" y2="18"/>
       <line x1="6" y1="6" x2="18" y2="18"/>
@@ -1783,7 +1790,7 @@ export default function CassaPage() {
               <button className={styles.cancelBtn} onClick={() => setShowConfirmAnnulla(false)}>
                 No, torna al conto
               </button>
-              <button className={styles.confirmDangerBtn} onClick={handleConfermAnnulla}>
+              <button data-bip="elimina" className={styles.confirmDangerBtn} onClick={handleConfermAnnulla}>
                 Sì, annulla tutto
               </button>
             </div>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/router'
+import { bipAgenda, ascoltaTocchi } from '@/lib/suoni'
 import Head from 'next/head'
 import { useAuth } from '@/context/AuthContext'
 import { useNegozioId } from '@/hooks/useNegozioId'
@@ -54,6 +55,7 @@ const DURATE = [
 ]
 
 export default function AgendaPage() {
+  useEffect(() => ascoltaTocchi(bipAgenda), []) // bip su ogni tasto
   const NEGOZIO_ID = useNegozioId()
   const { user, loading } = useAuth()
   const router = useRouter()
@@ -381,7 +383,7 @@ export default function AgendaPage() {
               {suggerimentiCliente.length > 0 && (
                 <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--dc-surface2)', border: '1px solid var(--dc-border)', borderRadius: 10, marginTop: 4, zIndex: 10, maxHeight: 160, overflowY: 'auto' }}>
                   {suggerimentiCliente.map(c => (
-                    <div key={c.id} onClick={() => selezionaCliente(c)}
+                    <div key={c.id} role="button" onClick={() => selezionaCliente(c)}
                       style={{ padding: '10px 12px', cursor: 'pointer', borderBottom: '1px solid var(--dc-border)', fontSize: '0.85rem' }}>
                       {c.nome} {c.telefono ? `· ${c.telefono}` : ''}
                     </div>
@@ -431,7 +433,7 @@ export default function AgendaPage() {
               {form.servizi?.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, padding: '8px 10px', background: 'var(--dc-surface2)', borderRadius: 10 }}>
                   {form.servizi.map(s => (
-                    <span key={s.servizioId} onClick={() => rimuoviServizio(s.servizioId)}
+                    <span data-bip="elimina" key={s.servizioId} role="button" onClick={() => rimuoviServizio(s.servizioId)}
                       style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 8, background: 'rgba(var(--dc-verde-rgb), 0.15)', color: 'var(--dc-verde)', fontSize: '0.75rem', cursor: 'pointer' }}>
                       {s.nome} · €{fmtEuro(s.prezzo)} ✕
                     </span>
@@ -484,7 +486,7 @@ export default function AgendaPage() {
             <div style={{ fontSize: '0.85rem', color: 'var(--dc-ambra)', marginBottom: 20 }}>Questa operazione non può essere annullata.</div>
             <div style={{ display: 'flex', gap: 12 }}>
               <button onClick={() => setShowElimina(null)} style={{ flex: 1, padding: '12px', borderRadius: 10, border: '1px solid var(--dc-border)', background: 'transparent', color: 'var(--dc-text)', cursor: 'pointer' }}>Annulla</button>
-              <button onClick={confermaElimina} style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', background: 'var(--dc-rosso)', color: 'white', cursor: 'pointer', fontWeight: 700 }}>Elimina</button>
+              <button data-bip="elimina" onClick={confermaElimina} style={{ flex: 1, padding: '12px', borderRadius: 10, border: 'none', background: 'var(--dc-rosso)', color: 'white', cursor: 'pointer', fontWeight: 700 }}>Elimina</button>
             </div>
           </div>
         </div>
